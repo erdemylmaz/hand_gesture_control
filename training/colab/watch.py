@@ -155,7 +155,7 @@ class Watcher:
             return
         if status.get("state") == "done" and not exports_safe:
             say(session, "attention", "runner done but its exports are only on the VM disk; not stopping (use --pull-onnx)")
-        if status.get("state") != "done" and self.args.relaunch and self.relaunches[session] < 3:
+        if status.get("state") != "done" and self.args.relaunch and self.relaunches[session] < self.args.max_relaunches:
             code, text = colab("status", "-s", session)
             if code == 0 and "Status: IDLE" in text:
                 self.relaunches[session] += 1
@@ -166,7 +166,7 @@ class Watcher:
                      os.path.join(REPO, "training", "colab", "run_cell.py"), "--timeout", "0"],
                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                 )
-                say(session, "relaunch", f"kernel idle while the runner is not done: keep-alive cell re-attached ({self.relaunches[session]}/3)")
+                say(session, "relaunch", f"kernel idle while the runner is not done: keep-alive cell re-attached ({self.relaunches[session]}/{self.args.max_relaunches})")
 
     def finish(self, session: str, reason: str) -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".ok", delete=False) as handle:
@@ -209,6 +209,7 @@ def main() -> None:
     parser.add_argument("--pull-onnx", action="store_true", help="also copy ONNX exports to models/weights (not on a hotspot)")
     parser.add_argument("--balance-step", type=float, default=1.0)
     parser.add_argument("--no-relaunch", dest="relaunch", action="store_false")
+    parser.add_argument("--max-relaunches", type=int, default=3, help="keep-alive re-attaches per session; a flaky network needs more")
     parser.add_argument("--once", action="store_true", help="poll once and exit (a check, not the long haul)")
     args = parser.parse_args()
     args.interval = max(300, args.interval)
