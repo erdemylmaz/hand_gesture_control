@@ -396,11 +396,13 @@ def test_mouse_mode_treats_boxes_as_no_hand(tmp_path, label):
 # Switching at runtime: release first
 
 
-def test_backend_switch_mid_drag_releases_before_the_backend_changes(tmp_path):
+def test_backend_switch_mid_drag_loads_then_releases_before_the_backend_changes(tmp_path):
     rig = Rig(tmp_path).drag()
     at_select = spy(rig, "select")
     assert rig.app.select_backend("joints")
-    assert at_select == [frozenset()] and rig.held_at_load["joints"] == frozenset()
+    # Loaded while the drag still holds, so a model that fails could change nothing.
+    assert rig.held_at_load["joints"] == frozenset({MouseButton.LEFT})
+    assert at_select == [frozenset()]
     assert rig.app.mouse.events[-1].type is MouseEventType.LEFT_UP
     assert rig.app.fsm.state is GestureState.IDLE
 
@@ -415,33 +417,45 @@ def test_b_key_mid_drag_releases_first(tmp_path):
     assert at_select and all(held == frozenset() for held in at_select)
 
 
-def test_compare_switch_mid_drag_releases_first(tmp_path):
+def test_compare_switch_mid_drag_loads_then_releases_first(tmp_path):
     rig = Rig(tmp_path).drag()
     at_compare = spy(rig, "set_compare")
     assert rig.app.set_compare("joints")
-    assert at_compare == [frozenset()] and rig.held_at_load["joints"] == frozenset()
+    assert rig.held_at_load["joints"] == frozenset({MouseButton.LEFT})
+    assert at_compare == [frozenset()]
 
 
-def test_menu_row_click_mid_drag_releases_first(tmp_path):
-    window = FakeWindow()
-    rig = Rig(tmp_path, window=window).drag()
-    layout = model_menu_layout(len(NAMES))
-    window.click(center(layout.header))
-    rig.frames(mediapipe=lambda t: hands(t, "PINCH"))
-    held = rig.app.mouse.held_buttons
-    window.click(center(layout.rows[2]))
-    at_select = spy(rig, "select")
-    rig.frames()
-    assert MouseButton.LEFT in held  # Opening the menu changes nothing.
-    assert rig.manager.active == "gestures" and at_select == [frozenset()]
-
-
-def test_a_model_that_is_not_there_changes_nothing_and_releases_nothing(tmp_path):
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("missing", "missing: no model file"),
+        ("nope", "unknown model 'nope'"),
+        ("broken", "broken: cannot load"),
+    ],
+)
+def test_a_model_that_is_not_there_or_fails_to_load_releases_nothing(tmp_path, name, reason):
     rig = Rig(tmp_path).drag()
-    for name, reason in [("missing", "missing: no model file"), ("nope", "unknown model 'nope'")]:
-        assert not rig.app.select_backend(name)
-        assert rig.manager.active == "mediapipe" and rig.status().notices == (reason,)
+    events = len(rig.app.mouse.events)
+    assert not rig.app.select_backend(name)
+    assert rig.manager.active == "mediapipe" and rig.status().notices == (reason,)
+    assert not rig.app.set_compare(name)
+    assert rig.manager.compare is None and rig.status().notices == (reason, reason)
     assert MouseButton.LEFT in rig.app.mouse.held_buttons
+    assert len(rig.app.mouse.events) == events and rig.app.fsm.state is GestureState.PINCH_ACTIVE
+
+
+def test_b_key_mid_drag_passes_over_a_failing_model_without_releasing(tmp_path):
+    window = FakeWindow()
+    rig = Rig(tmp_path, window=window)
+    assert rig.app.select_backend("gestures")  # Next in menu order: missing, broken, mediapipe.
+    rig.drag()
+    at_load = spy(rig, "load")
+    at_select = spy(rig, "select")
+    window.press("b")
+    rig.frames(mediapipe=lambda t: hands(t, "PINCH"))
+    # broken, then mediapipe while still held; select loads mediapipe again, after the release.
+    assert at_load == [frozenset({MouseButton.LEFT})] * 2 + [frozenset()]
+    assert at_select == [frozenset()] and rig.manager.active == "mediapipe"
 
 
 def test_a_model_that_fails_to_load_is_reported_and_a_good_switch_clears_it(tmp_path):
@@ -543,6 +557,53 @@ def test_a_click_elsewhere_closes_the_menu(tmp_path):
     assert not rig.status().model.is_open and rig.manager.active == "mediapipe"
 
 
+def test_a_pinch_over_the_window_cannot_open_the_menu_or_pick_a_model(tmp_path):
+    # Over the app's own window the pinch's real button press comes back as a click.
+    window = FakeWindow()
+    rig = Rig(tmp_path, window=window).drag()
+    layout = model_menu_layout(len(NAMES))
+    at_select = spy(rig, "select")
+    for point in (layout.header, layout.rows[2]):
+        window.click(center(point))
+        rig.frames(mediapipe=lambda t: hands(t, "PINCH"))
+        assert not rig.status().model.is_open
+    assert rig.manager.active == "mediapipe" and at_select == []
+    assert MouseButton.LEFT in rig.app.mouse.held_buttons
+
+
+@pytest.mark.parametrize("letting_go", ["POINTING", None])  # Opening the hand, or losing it.
+def test_clicks_count_again_from_the_second_frame_after_the_pinch_lets_go(tmp_path, letting_go):
+    window = FakeWindow()
+    rig = Rig(tmp_path, window=window).drag()
+    header = center(model_menu_layout(len(NAMES)).header)
+    after = (lambda t: hands(t, letting_go)) if letting_go else nothing
+    while rig.app.mouse.held_buttons:
+        window.click(header)
+        rig.frames(mediapipe=after)
+        assert not rig.status().model.is_open
+    window.click(header)
+    rig.frames(mediapipe=after)
+    assert rig.status().model.is_open
+
+
+def test_a_click_read_after_a_key_released_the_pinch_is_still_ignored(tmp_path):
+    # The key is handled before the clicks are read, so the button is already up by then.
+    window = FakeWindow()
+    rig = Rig(tmp_path, window=window).drag()
+    header = center(model_menu_layout(len(NAMES)).header)
+    window.press("m")
+    window.click(header)
+    rig.frames(mediapipe=lambda t: hands(t, "PINCH"))
+    assert rig.app.mode is AppMode.SWAP and not rig.app.mouse.held_buttons
+    assert not rig.status().model.is_open
+    opened = []
+    for _ in range(2):
+        window.click(header)
+        rig.frames(mediapipe=lambda t: hands(t, "PINCH"))
+        opened.append(rig.status().model.is_open)
+    assert opened == [False, True]
+
+
 def test_rows_cannot_be_clicked_while_the_menu_is_closed(tmp_path):
     rig = Rig(tmp_path)
     rig.app.handle_click(*center(model_menu_layout(len(NAMES)).rows[1]))
@@ -589,6 +650,21 @@ def test_opencv_window_registers_its_click_callback_after_the_first_frame(monkey
     callback(cv2.EVENT_LBUTTONDOWN, 40, 60, 0, None)
     assert window.take_clicks() == [(30, 50), (40, 60)]
     assert window.take_clicks() == []
+
+
+def test_opencv_window_closed_with_its_button_means_quit_even_when_opencv_raises(monkeypatch):
+    # OpenCV 5 raises for a window that is gone; 4 returned 0 for it.
+    def gone(title, prop):
+        raise cv2.error("window not found")
+
+    monkeypatch.setattr(cv2, "imshow", lambda title, image: None)
+    monkeypatch.setattr(cv2, "setMouseCallback", lambda title, callback: None)
+    monkeypatch.setattr(cv2, "waitKey", lambda delay: KEY_NONE)
+    monkeypatch.setattr(cv2, "getWindowProperty", lambda title, prop: 1.0)
+    window = OpenCvWindow()
+    assert window.show(IMAGE) == KEY_NONE
+    monkeypatch.setattr(cv2, "getWindowProperty", gone)
+    assert window.poll() == ord("q") and window.show(IMAGE) == ord("q")
 
 
 # Results without joints drive the other modes

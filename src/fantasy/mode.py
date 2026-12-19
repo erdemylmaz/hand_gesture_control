@@ -127,10 +127,13 @@ class FantasyMode:
     def _observed_pose(self, sample: PoseSample) -> Pose:
         # Goes through the vote with the pose, so one bad normal cannot end a Rasengan.
         # A box has no joints to tell the palm from the back of the hand, so its label stands.
+        # Nor does a flat estimate: its normal is the camera axis whichever side faces it,
+        # with a sign that only says which handedness label it got.
         hand = sample.hand
         if (
             sample.pose is Pose.OPEN_PALM
             and hand is not None
+            and not hand.world_estimated
             and -palm_normal(hand.world_landmarks, hand.handedness).z < MIN_FACING_COMPONENT
         ):
             return Pose.UNKNOWN

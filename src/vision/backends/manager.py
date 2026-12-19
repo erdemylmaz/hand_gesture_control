@@ -22,6 +22,8 @@ from src.vision.detector import DetectionResult
 logger = logging.getLogger(__name__)
 
 LATENCY_WINDOW = 120  # Frames per backend behind the reported percentiles.
+SELECT = "select"
+COMPARE = "compare"
 
 
 @dataclass(frozen=True)
@@ -38,8 +40,10 @@ class BackendManager:
 
     `need_landmarks` is set by the app for modes that cannot work from boxes. While it
     is set and the active backend has no joints, frames go to `fallback` instead.
-    A backend that fails to load is reported through `error` and leaves the selection
-    as it was, so a missing model file can never stop the app.
+    A backend that fails to load leaves the selection as it was, so a missing model file
+    can never stop the app. `error` says why the last failed `select` or `set_compare`
+    failed, until a later call of the same one succeeds: a compare that works does not
+    hide why a selection failed, nor the other way round.
     """
 
     def __init__(
@@ -60,6 +64,7 @@ class BackendManager:
         self._compare: str | None = None
         self.need_landmarks = False
         self.error: str | None = None
+        self._error_from: str | None = None  # SELECT or COMPARE, whichever set `error`.
         self.primary: BackendRun | None = None
         self.secondary: BackendRun | None = None
         self._instance(fallback)  # Fails loudly: without the fallback there is nothing to run.
@@ -88,9 +93,22 @@ class BackendManager:
     def spec(self, name: str) -> BackendSpec:
         return self._specs[name]
 
+    def load(self, name: str) -> str | None:
+        """Create `name`'s backend without selecting it. Returns why it cannot load, or None.
+
+        Lets a caller find out that a model loads before it changes anything else.
+        `error` is left alone, as neither the selection nor the compare was asked to change.
+        """
+        try:
+            self._instance(name)
+        except Exception as error:  # A model that cannot load must not take the app down.
+            logger.warning("backend %s is not usable: %s", name, error)
+            return f"{name}: {error}"
+        return None
+
     def select(self, name: str) -> bool:
         """Make `name` the active backend. Returns False and sets `error` if it cannot load."""
-        if not self._load(name):
+        if not self._load(name, SELECT):
             return False
         self._active = name
         if self._compare == name:
@@ -112,8 +130,10 @@ class BackendManager:
         if name is None or name == self._active:
             self._compare = None
             self.secondary = None
+            if name is None:
+                self._clear_error(COMPARE)
             return name is None
-        if not self._load(name):
+        if not self._load(name, COMPARE):
             return False
         self._compare = name
         return True
@@ -154,15 +174,17 @@ class BackendManager:
         self._latencies.setdefault(name, deque(maxlen=LATENCY_WINDOW)).append(latency_ms)
         return BackendRun(name, result, latency_ms)
 
-    def _load(self, name: str) -> bool:
-        try:
-            self._instance(name)
-        except Exception as error:  # A model that cannot load must not take the app down.
-            self.error = f"{name}: {error}"
-            logger.warning("backend %s is not usable: %s", name, error)
+    def _load(self, name: str, request: str) -> bool:
+        reason = self.load(name)
+        if reason is not None:
+            self.error, self._error_from = reason, request
             return False
-        self.error = None
+        self._clear_error(request)
         return True
+
+    def _clear_error(self, request: str) -> None:
+        if self._error_from == request:
+            self.error = self._error_from = None
 
     def _instance(self, name: str) -> HandBackend:
         if name not in self._instances:

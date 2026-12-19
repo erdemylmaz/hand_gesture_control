@@ -233,3 +233,30 @@ def test_classic_and_gesture_models_through_onnxruntime(tmp_path):
     path = write_model(tmp_path / "g.onnx", gesture, (1, 3, 64, 64), names={0: "palm", 1: "fist"})
     (box,) = GesturesOnnxBackend(path).detect(np.zeros((64, 64, 3), np.uint8), 0).boxes
     assert box.label == "fist" and box.score == pytest.approx(0.7)
+
+
+@requires_onnxruntime
+@pytest.mark.parametrize("kind", ["joints", "gestures"])
+def test_a_config_entry_can_pin_the_input_and_ask_for_coreml(tmp_path, kind):
+    # As JSON has no tuples, `input_hw` arrives as a list.
+    dims = ("batch", 3, "height", "width")
+    if kind == "joints":
+        output, metadata = hand_output(1), {"names": {0: "hand"}, "kpt_shape": [21, 3]}
+    else:
+        output, metadata = np.zeros((1, 10, 6), np.float32), {"names": {0: "palm"}}
+    (tmp_path / "weights").mkdir()
+    write_model(tmp_path / "weights" / "m.onnx", output, dims, **metadata)
+    options = {"provider": "coreml", "input_hw": [480, 640]}
+    entry = {"name": "m", "label": "M", "kind": kind, "file": "weights/m.onnx", "options": options}
+    config = tmp_path / "backends.json"
+    config.write_text(json.dumps({"backends": [entry]}))
+    (spec,) = load_config(config)
+    available = import_onnxruntime().get_available_providers()
+    expected = (COREML_PROVIDER, CPU_PROVIDER) if COREML_PROVIDER in available else (CPU_PROVIDER,)
+    backend = spec.factory()
+    try:
+        session = backend._yolo._model
+        assert session.input_shape == (1, 3, 480, 640) and session.providers == expected
+        assert backend.detect(np.zeros((480, 640, 3), np.uint8), 0).image_width == 640
+    finally:
+        backend.close()

@@ -179,6 +179,22 @@ def finger_states(landmarks: Sequence[Landmark]) -> dict[Finger, FingerState]:
     return {finger: finger_state(landmarks, finger) for finger in Finger}
 
 
+def finger_reach(landmarks: Sequence[Landmark], finger: Finger) -> float:
+    """How far the fingertip lies past the finger's MCP along the wrist-to-MCP direction.
+
+    In palm widths, negative once the tip folds back toward the wrist; `nan` without a
+    palm width. Meant for the four fingers. Unlike the joint angles it holds up on a flat
+    projection, where a finger bending toward the camera looks folded at one joint.
+    """
+    chain = FINGER_CHAINS[finger]
+    mcp, tip = landmarks[chain[1]], landmarks[chain[-1]]
+    axis = _normalized(_subtract(mcp, landmarks[HandLandmark.WRIST]))
+    width = world_palm_width(landmarks)
+    if not width > 0:
+        return math.nan
+    return sum(i * j for i, j in zip(_subtract(tip, mcp), axis, strict=True)) / width
+
+
 def direction(landmarks: Sequence[Landmark], start: HandLandmark, end: HandLandmark) -> Vector:
     """Unit vector from `start` to `end`; the zero vector if they coincide."""
     return _normalized(_subtract(landmarks[end], landmarks[start]))

@@ -112,3 +112,23 @@ def test_close_releases_every_backend(tmp_path):
     manager.select("joints")
     manager.close()
     assert all(backend.closed for backend in created.values())
+
+
+def test_load_creates_a_backend_without_selecting_it_and_says_why_one_cannot(tmp_path):
+    manager, created = make(tmp_path, active="api")
+    assert manager.load("joints") is None and "joints" in created
+    assert manager.active == "api" and label(manager.detect(FRAME, 1)) == "api"
+    assert manager.load("broken") == "broken: cannot load"
+    assert "no.onnx" in manager.load("missing") and "unknown backend" in manager.load("nope")
+    assert manager.error is None and manager.active == "api"
+    assert manager.select("joints") and set(created) == {"api", "joints"}
+
+
+def test_a_later_success_clears_only_an_error_of_the_same_request(tmp_path):
+    manager, _ = make(tmp_path)
+    assert not manager.select("broken")
+    assert manager.set_compare("joints") and manager.load("gestures") is None
+    assert manager.error == "broken: cannot load"
+    assert not manager.set_compare("missing") and "no.onnx" in manager.error
+    assert manager.select("gestures") and "no.onnx" in manager.error
+    assert manager.set_compare(None) and manager.error is None

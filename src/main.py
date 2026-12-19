@@ -77,6 +77,8 @@ POSE_ACTION_COOLDOWN = 1.0  # A held pose that tracking drops and regains must n
 MODE_SWITCH_HOLD = 0.5
 KEY_ESC = 27
 KEY_NONE = 255
+# Frames after the app last held a mouse button in which a click on its window is ignored.
+HELD_CLICK_GRACE_FRAMES = 1
 LEGACY_SWAP_MODE = "presentation"
 # The registry's DEFAULT_BACKEND, spelled out so that parsing arguments loads no model code.
 MEDIAPIPE = "mediapipe"
@@ -165,9 +167,15 @@ class OpenCvWindow:
     def poll(self) -> int:
         key = cv2.waitKey(1) & 0xFF
         # Closing the window with its button means quit; imshow would just reopen it.
-        if self._shown and cv2.getWindowProperty(self._title, cv2.WND_PROP_VISIBLE) < 1:
+        if self._shown and not self._is_visible():
             return ord("q")
         return key
+
+    def _is_visible(self) -> bool:
+        try:
+            return cv2.getWindowProperty(self._title, cv2.WND_PROP_VISIBLE) >= 1
+        except cv2.error:  # OpenCV 5 raises once the window is gone, where 4 returned 0.
+            return False
 
     def close(self) -> None:
         if self._shown:
@@ -430,6 +438,7 @@ class GestureControlApp:
         self._last_action: str | None = None
         self._is_shut_down = False
         self._menu_open = False
+        self._frames_since_held = HELD_CLICK_GRACE_FRAMES + 1  # See `_window_clicks`.
         # Why the last backend, compare or classifier request failed, until one succeeds.
         self._notices: dict[str, str] = {}
         self._sync_landmark_need()
@@ -468,9 +477,10 @@ class GestureControlApp:
             return False
         if name == backends.active:
             return True
-        reason = self._unusable_reason(name)
+        reason = self._unusable_reason(name) or backends.load(name)
         if reason is None:
-            # Released first: loading a model stalls the loop, and the model then differs.
+            # Released only once the model has loaded, so one that fails changes nothing.
+            # A held button stays down through the load, which can stall the loop a second.
             self._release_for_switch()
             if backends.select(name):
                 self._notices.pop("backend", None)
@@ -506,9 +516,9 @@ class GestureControlApp:
         if name == backends.active:
             reason = f"{name} is already the active model"
         elif name is not None:
-            reason = self._unusable_reason(name)
+            reason = self._unusable_reason(name) or backends.load(name)
         if reason is None:
-            self._release_for_switch()
+            self._release_for_switch()  # After the load, as in `select_backend`.
             if backends.set_compare(name):
                 self._notices.pop("compare", None)
                 logger.info("compare: %s", name or "off")
@@ -649,6 +659,8 @@ class GestureControlApp:
                 self._recorder.record(tick.result)
 
         self._apply_gestures(tick)
+        if self.mouse.held_buttons:
+            self._frames_since_held = 0
         if tick.trace is not None:
             tick.trace.mark("action")
             tick.trace.finish()
@@ -656,8 +668,7 @@ class GestureControlApp:
         self.summary.states_seen.add(self._state_name())
         if self.window is not None:
             self._handle_key(self._render(tick))
-            take_clicks = getattr(self.window, "take_clicks", None)
-            for x, y in take_clicks() if take_clicks is not None else ():
+            for x, y in self._window_clicks():
                 self.handle_click(x, y)
 
     def _apply_gestures(self, tick: Tick) -> None:
@@ -677,6 +688,18 @@ class GestureControlApp:
             self.fsm.process(tick.result)
         else:
             self.fsm.update(None, tick.timestamp)
+
+    def _window_clicks(self) -> list[tuple[int, int]]:
+        """The window's clicks since the last frame, minus those a pinch may have made."""
+        take_clicks = getattr(self.window, "take_clicks", None)
+        clicks = take_clicks() if take_clicks is not None else []
+        # A pinch presses a real mouse button; over this window the press comes back as a
+        # click and could pick a model. The press reaches the window asynchronously, and a
+        # key can release the button before the clicks are read, so the frame after a held
+        # one is ignored too.
+        held_recently = self._frames_since_held <= HELD_CLICK_GRACE_FRAMES
+        self._frames_since_held += 1
+        return [] if held_recently else clicks
 
     def _render(self, tick: Tick) -> int:
         if tick.image is None:

@@ -281,6 +281,19 @@ def test_back_of_the_hand_does_not_light_rasengan():
     assert mode.engine.phase is FantasyPhase.IDLE
 
 
+@pytest.mark.parametrize("handedness", ["Left", "Right"])
+def test_a_flat_estimate_lights_rasengan_whichever_label_it_has(handedness):
+    # A 2D joint model's hand has z = 0, so its palm normal is +-1 along the camera axis and
+    # only the label decides the sign. With "Right" the facing check would always say "away".
+    points = tuple(Landmark(p.x + 0.4, p.y + 0.6, 0.0) for p in POSES["OPEN_PALM"])
+    hand = Hand(points, points, handedness, 0.0, world_estimated=True)
+    mode, t = new_mode(), 1000
+    for _ in range(15):
+        mode.update(DetectionResult(t, WIDTH, HEIGHT, (hand,)), t / 1000)
+        t += 33
+    assert (mode.engine.phase, mode.engine.effect) == (FantasyPhase.ACTIVE, EffectKind.RASENGAN)
+
+
 @pytest.mark.parametrize(
     "tilt, lights",
     [(0, True), (48, True), (-48, True), (55, True), (70, False), (-70, False)],

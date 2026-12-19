@@ -12,6 +12,7 @@ from src.vision.geometry import (
     distance_ratio,
     finger_flexion,
     finger_joint_angles,
+    finger_reach,
     finger_state,
     finger_states,
     hand_direction,
@@ -225,3 +226,26 @@ def test_degenerate_palm_normal_is_zero():
 
 def test_hand_factory_wraps_world_points():
     assert make_hand(x=0.2).landmarks[HandLandmark.WRIST].x == pytest.approx(0.2)
+
+
+def test_reach_of_a_straight_finger_is_its_length_along_the_wrist_to_knuckle_axis():
+    # The index MCP sits at (-0.03, -0.09) from the wrist; the 0.085 long finger points up.
+    expected = 0.085 * 0.09 / math.hypot(0.03, 0.09) / PALM_WIDTH
+    assert finger_reach(world_points(), Finger.INDEX) == pytest.approx(expected)
+
+
+def test_reach_goes_negative_once_the_tip_folds_back_past_the_knuckle():
+    assert finger_reach(world_points(index=PARTIAL), Finger.INDEX) > 0
+    assert finger_reach(world_points(index=CURLED), Finger.INDEX) < 0
+
+
+@pytest.mark.parametrize("change", [lambda w: scaled(w, 3.0), lambda w: rotated_about_y(w, 40)])
+def test_reach_ignores_scale_and_rotation(change):
+    world = world_points(middle=PARTIAL)
+    assert finger_reach(change(world), Finger.MIDDLE) == pytest.approx(
+        finger_reach(world, Finger.MIDDLE)
+    )
+
+
+def test_reach_without_a_palm_width_is_nan():
+    assert math.isnan(finger_reach(FLAT, Finger.INDEX))
