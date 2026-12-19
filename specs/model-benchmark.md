@@ -1,0 +1,109 @@
+# Feature: Own hand-joint model, benchmark and model selector
+
+Status: proposal for the team (Erdem, 19 Dec 2026). Work packages 2A, 3A, 3B, 4A-4C, 5A.
+
+## Summary
+
+The prototype reads 21 hand joints from MediaPipe Hands. The project goal is to train our own
+joint extractor and compare it with that baseline. We train a keypoint model (hand box + 21 joints
+in one network) on HaGRIDv2, a small classifier that turns joints into gestures, and a gesture
+detector as a second approach. One benchmark measures all of them and the MediaPipe baseline on the
+same data and hardware. The app gets a model selector and a compare view.
+
+## Requirements
+
+1. Backend interface: every model returns the app's `DetectionResult`, so the benchmark and the app
+   use the same code path. MediaPipe stays the default; the 719 existing tests keep passing without
+   the new optional dependencies.
+2. Models to train (pilot first, full training only after Erdem's go):
+   - J: joint extractor, 21 keypoints + hand box. Candidates YOLO26n-pose, YOLO26s-pose, YOLO11n-pose.
+   - C: joint-to-gesture classifier (small MLP on 21 normalised 2D joints). Replaces the hand-written
+     rules for the poses HaGRID has; PINCH and MIDDLE_PINCH stay rule-based (no HaGRID class).
+   - G: gesture detector (box + 34 classes). Candidates YOLO26n, YOLO26s, YOLO11n, YOLOv10n.
+   - H: hand detector, YOLOv10n only, to compare with the HaGRID authors' YOLOv10n trained on all data.
+3. References without training: MediaPipe Hand Landmarker (the current "API"); the HaGRID authors'
+   `YOLOv10n_hands.pt` and `YOLOv10n_gestures.pt` (opened on Colab only, exported to ONNX there).
+4. Data: HaGRIDv2 512 px, about 60k images balanced by gesture, pulled from the official zip by HTTP
+   range requests on Colab. Official person-separated train/val/test split is kept. Nothing on the Mac.
+5. Colab: at most 40 compute units for the pilots; same epochs, image size, seed and augmentation
+   for every candidate; everything resumable from Drive.
+6. Benchmark layers:
+   - Images (Colab, HaGRID test part): hand detection precision/recall/F1 at IoU 0.5 (also 0.3, 0.75),
+     mAP only for models that emit box scores, results by hand size and by gesture; gesture accuracy
+     and confusion matrix after mapping HaGRID classes to the app's poses; joint error.
+   - Clips (Mac): prompted webcam recordings with automatic labels. Per model: pose accuracy inside
+     prompt windows, intended action fired, unintended activations per minute, hand-found rate,
+     dropouts, by condition (normal light, dim, far).
+   - Speed (Mac only): latency p50/p95/p99, FPS, cold start, model size, at several image sizes.
+7. Prompted recorder: shows prompts, saves raw video and a label file. Clips are never committed.
+8. UI: clickable dropdown on the HUD, a key, and `--backend`; a compare view running two models on
+   the same frame. Switching goes through the same release/reset path as a mode switch and is off
+   in replay.
+9. Report page (artifact) with only measured numbers; published numbers from others are labelled as
+   reported, not measured.
+
+## Data Model Changes
+
+- `DetectionResult` gains optional `boxes` (hand box, score, optional gesture label); default empty.
+- `Hand.world_landmarks` may be absent for our model (2D only); geometry gets 2D equivalents
+  normalised by palm width, and the classifier uses whichever is present.
+- Recording format: optional fields only, version stays readable by the old replayer.
+- Clip label file: JSONL with prompt segments (start, end, pose or action, condition tag).
+
+## API Endpoints
+
+None. CLI: `--backend NAME`, `--compare NAME`, `python -m benchmarks.record`, `python -m benchmarks.run`.
+
+## Module Structure
+
+- `src/vision/backends/`: interface, MediaPipe, ONNX keypoint, ONNX gesture detector, registry.
+- `src/vision/joint_classifier.py`: the trained joint-to-gesture classifier.
+- `src/ui/hud.py`, `src/main.py`: dropdown, compare view, flags.
+- `benchmarks/`: recorder, clip runner, image runner, speed runner, metrics, `results/*.json`.
+- `training/`: subset builder, YOLO label writers (pose, gestures, hands), pilot runner, export.
+- `requirements-models.txt`: onnxruntime and training-only packages, imported lazily.
+
+## Business Logic
+
+1. Subset: read annotations, sample per gesture inside each official split, fetch images by range
+   request, write three label sets from the same images, save a manifest with person IDs.
+2. Pilot: each candidate trains with the same budget; metrics and weights go to Drive; best weights
+   are exported to ONNX.
+3. Benchmark: every backend runs through the same harness; results are JSON files; the report page
+   is generated from them.
+4. Selection: accuracy on the image layer, actions and false activations on the clip layer, and at
+   least 30 FPS end to end on the Mac. A model that misses 30 FPS is not selected for the app.
+
+## Edge Cases & Error Handling
+
+- HaGRID's joint labels were generated by MediaPipe and exist only where it found the hand. Joint
+  error on HaGRID therefore measures agreement with MediaPipe, not accuracy. Claims that our model is
+  better or worse must come from the clip layer and from human-labelled frames (see Open Questions).
+- Hands without joint labels are kept as boxes with all keypoints marked invisible, not dropped.
+- Two-handed gestures: both hands are separate instances.
+- Model file missing: the selector shows the entry as unavailable and the app stays on MediaPipe.
+- Gesture detector gives no joints: mouse mode falls back to MediaPipe and the HUD says so.
+- Colab session lost: runs resume from Drive; finished runs are skipped.
+
+## Security Considerations
+
+- `.pt` files from outside are opened on Colab only; the Mac runs ONNX.
+- Webcam clips show faces: local only, ignored by git, never in the report page.
+- No tokens in the repo or in Colab logs.
+
+## Testing Plan
+
+- Given a backend without a model file, when the app starts with it, then it falls back to MediaPipe.
+- Given a synthetic hand, when the 2D geometry is used, then poses match the 3D rules on the same hand.
+- Given a clip label file and a scripted backend, when the runner scores it, then hits, misses and
+  false activations match hand-computed values.
+- Given a backend switch while a drag is held, then the mouse button is released first.
+- Existing 719 tests pass with and without `requirements-models.txt` installed.
+
+## Open Questions
+
+1. Human-labelled joints for an independent accuracy check: label about 200 frames of our own clips
+   by hand, or use a public human-labelled set (licence to check).
+2. Ultralytics is AGPL-3.0 and the README says MIT; the repo has no licence file.
+3. Where trained weights live for teammates (not in git).
+4. Full training size and budget after the pilots.
