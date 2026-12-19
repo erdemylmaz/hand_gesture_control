@@ -94,7 +94,17 @@ class SwipeDetector:
         (`DetectionResult.aspect_ratio`) makes both axes the same scale. `timestamp` is in seconds and must strictly increase.
         """
         anchor = landmarks[HandLandmark.INDEX_FINGER_MCP]
-        x, y = anchor.x * aspect_ratio, anchor.y
+        return self.update_point(pose, (anchor.x, anchor.y), timestamp, aspect_ratio)
+
+    def update_point(
+        self,
+        pose: Pose,
+        point: tuple[float, float],
+        timestamp: float,
+        aspect_ratio: float = 1.0,
+    ) -> SwipeDirection | None:
+        """`update` for a hand known only by one normalized image point, such as a box center."""
+        x, y = point[0] * aspect_ratio, point[1]
         if not (math.isfinite(x) and math.isfinite(y)):
             raise ValueError(f"non-finite anchor ({x}, {y})")
         if self._last_time is not None:

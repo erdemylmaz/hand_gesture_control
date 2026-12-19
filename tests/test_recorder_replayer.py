@@ -3,7 +3,14 @@ import logging
 
 import pytest
 
-from src.vision.detector import NUM_LANDMARKS, DetectionResult, Hand, Landmark, world_palm_width
+from src.vision.detector import (
+    NUM_LANDMARKS,
+    DetectionResult,
+    Hand,
+    HandBox,
+    Landmark,
+    world_palm_width,
+)
 from src.vision.recorder import FORMAT_VERSION, LandmarkRecorder
 from src.vision.replayer import LandmarkReplayer, ReplayFormatError
 
@@ -242,4 +249,83 @@ def test_non_object_line_raises(path):
 def test_non_increasing_timestamps_raise(path, second):
     write_lines(path, valid_frame_line(5), valid_frame_line(second))
     with pytest.raises(ReplayFormatError, match="does not increase"):
+        list(LandmarkReplayer(path))
+
+
+# Results from backends other than MediaPipe
+
+
+def backend_results():
+    flat = make_hand(0.4)
+    flat = Hand(flat.landmarks, flat.landmarks, "Left", 0.75, world_estimated=True)
+    return [
+        # Our joint model: a hand with 2D-only world landmarks and its box.
+        DetectionResult(10, 640, 480, (flat,), (HandBox(0.1 / 3, 0.2, 0.3 / 7, 0.4, 0.91, None),)),
+        # A gesture detector: boxes with class labels and no hands.
+        DetectionResult(
+            43,
+            640,
+            480,
+            (),
+            (HandBox(0.5, 0.25, 0.125, 0.2, 0.6 / 7, "palm"), HandBox(0.1, 0.1, 0.2, 0.2, 0.5, "fist")),
+        ),
+        DetectionResult(77, 640, 480, ()),
+    ]
+
+
+def test_results_from_any_backend_round_trip_exactly(path):
+    record(path, backend_results())
+    assert list(LandmarkReplayer(path)) == backend_results()
+
+
+def test_mediapipe_frames_are_written_exactly_as_before(path):
+    record(path)
+    frames = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+    assert all(set(frame) == {"type", "timestamp_ms", "image_size", "hands"} for frame in frames)
+    hands = [hand for frame in frames for hand in frame["hands"]]
+    assert all(set(hand) == {"handedness", "score", "landmarks", "world_landmarks"} for hand in hands)
+
+
+def test_version_stays_one_so_older_replayers_still_read_new_files(path):
+    # The new fields are optional; a bumped version would make old replayers refuse the file.
+    record(path, backend_results())
+    assert FORMAT_VERSION == 1
+    assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["version"] == 1
+
+
+def test_recordings_from_before_boxes_load_with_defaults(path):
+    write_lines(path, valid_frame_line())
+    (result,) = LandmarkReplayer(path)
+    assert result.boxes == () and result.hands[0].world_estimated is False
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.update(boxes=[{"y": 0, "width": 1, "height": 1, "score": 1, "label": None}]),
+        lambda r: r.update(boxes=[{"x": "a", "y": 0, "width": 1, "height": 1, "score": 1}]),
+        lambda r: r.update(boxes=[{"x": 0, "y": 0, "width": 1, "height": 1, "score": 1, "label": 3}]),
+        lambda r: r.update(boxes=[[0, 0, 1, 1]]),
+        lambda r: r["hands"][0].update(world_estimated="yes"),
+    ],
+)
+def test_malformed_new_fields_raise_with_line_number(path, mutate):
+    record = json.loads(valid_frame_line())
+    mutate(record)
+    write_lines(path, json.dumps(record))
+    with pytest.raises(ReplayFormatError, match=r":2: .*malformed"):
+        list(LandmarkReplayer(path))
+
+
+def test_recorder_rejects_a_nan_box(path):
+    with LandmarkRecorder(path) as recorder:
+        with pytest.raises(ValueError):
+            recorder.record(DetectionResult(1, 640, 480, (), (HandBox(float("nan"), 0, 1, 1),)))
+
+
+def test_a_hand_that_is_not_an_object_is_malformed(path):
+    record = json.loads(valid_frame_line())
+    record["hands"] = [[0.0, 0.0, 0.0]]
+    write_lines(path, json.dumps(record))
+    with pytest.raises(ReplayFormatError, match=r":2: .*malformed"):
         list(LandmarkReplayer(path))

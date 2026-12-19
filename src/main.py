@@ -5,10 +5,15 @@ other work stays on the main thread, because macOS requires it for OpenCV window
 
     .venv/bin/python -m src.main --mode swap
     .venv/bin/python -m src.main --mode fantasy
+    .venv/bin/python -m src.main --backend mediapipe --compare NAME
+    .venv/bin/python -m src.main --list-backends
     .venv/bin/python -m src.main --replay records/session.jsonl --headless
 
 Replay drives mock controllers, so a recording can never move the real cursor.
-Modes are mutually exclusive, and switching one releases everything first.
+Modes are mutually exclusive, and switching one releases everything first. So does
+switching the hand model or the pose classifier: nothing held survives a switch.
+A live session runs its models through a `BackendManager`; replay has none, so it
+plays the recorded results and offers no model switching.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from __future__ import annotations
 import argparse
 import logging
 import signal
+import sys
 import threading
 import time
 from collections import Counter
@@ -23,7 +29,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol, TextIO
 
 import cv2
 import numpy as np
@@ -37,13 +43,27 @@ from src.fantasy.mode import FantasyMode
 from src.fantasy.sound import AfplayAudioPlayer, BaseSoundPlayer, MockSoundPlayer
 from src.tracking.cursor_controller import CursorController
 from src.tracking.state_machine import GestureState, GestureStateMachine
-from src.ui.hud import HudStatus, HUDVisualizer, PinchFeedback
+from src.ui.hud import CompareRow, HudStatus, HUDVisualizer, PinchFeedback, model_menu_layout
+from src.ui.model_menu import HitKind, MenuItem, ModelMenu, hit_test
 from src.utils.profiler import LatencyProfiler, Trace
-from src.vision.classifier import Pose, PoseClassifier, TemporalVotingFilter
-from src.vision.detector import DetectionResult, HandDetector
+from src.vision.classifier import Pose, TemporalVotingFilter
+from src.vision.detector import DetectionResult
 from src.vision.dynamic_gestures import SwipeDetector, SwipeDirection
+from src.vision.pose_source import (
+    CLASSIFIERS,
+    LEARNED,
+    RULES,
+    HandClassifier,
+    SwitchableClassifier,
+    observe,
+)
 from src.vision.recorder import LandmarkRecorder
 from src.vision.replayer import LandmarkReplayer, ReplayFormatError
+
+if TYPE_CHECKING:
+    # The backends are imported where they are used, so replay never loads model code.
+    from src.vision.backends.base import HandBackend
+    from src.vision.backends.manager import BackendManager, BackendRun
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +78,8 @@ MODE_SWITCH_HOLD = 0.5
 KEY_ESC = 27
 KEY_NONE = 255
 LEGACY_SWAP_MODE = "presentation"
+# The registry's DEFAULT_BACKEND, spelled out so that parsing arguments loads no model code.
+MEDIAPIPE = "mediapipe"
 
 
 class AppMode(Enum):
@@ -84,6 +106,7 @@ class AppSnapshot(NamedTuple):
     state: str
     pose: str  # `Pose` name, after temporal voting.
     last_action: str | None
+    backend: str = ""  # The backend whose result the app acted on; "" without a manager.
 
 
 @dataclass(frozen=True)
@@ -114,15 +137,30 @@ class Window(Protocol):
     def close(self) -> None: ...
 
 
+class ClickableWindow(Window, Protocol):
+    """A window that also reports clicks. The app asks only windows that have `take_clicks`."""
+
+    def take_clicks(self) -> list[tuple[int, int]]:
+        """Left clicks since the last call, oldest first, in image pixels."""
+
+
 class OpenCvWindow:
     def __init__(self, title: str = WINDOW_TITLE) -> None:
         self._title = title
         self._shown = False
+        self._clicks: list[tuple[int, int]] = []
 
     def show(self, image: np.ndarray) -> int:
         cv2.imshow(self._title, image)
+        if not self._shown:
+            # Only a window that exists can take a callback, so this waits for the first frame.
+            cv2.setMouseCallback(self._title, self._on_mouse)
         self._shown = True
         return self.poll()
+
+    def take_clicks(self) -> list[tuple[int, int]]:
+        clicks, self._clicks = self._clicks, []
+        return clicks
 
     def poll(self) -> int:
         key = cv2.waitKey(1) & 0xFF
@@ -137,14 +175,19 @@ class OpenCvWindow:
             cv2.waitKey(1)  # Windows only disappear once the event loop has run.
             self._shown = False
 
+    def _on_mouse(self, event: int, x: int, y: int, _flags: int, _param: object) -> None:
+        # Runs inside waitKey. Queued, so the app acts on clicks between frames like on keys.
+        if event == cv2.EVENT_LBUTTONDOWN:
+            self._clicks.append((x, y))
+
 
 class LiveSource:
-    """Runs the detector on the newest camera frame."""
+    """Runs the detector, normally a `BackendManager`, on the newest camera frame."""
 
     def __init__(
         self,
         camera: CameraStream,
-        detector: HandDetector,
+        detector: HandBackend,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self._camera = camera
@@ -206,7 +249,7 @@ class SwipeActionMode:
 
     def __init__(
         self,
-        classifier: PoseClassifier,
+        classifier: HandClassifier,
         swipes: Mapping[SwipeDirection, Action],
         poses: Mapping[Pose, Action] | None = None,
     ) -> None:
@@ -238,13 +281,13 @@ class SwipeActionMode:
         # Checked on hand frames too: a stalled camera shows up as a long gap between them.
         if self._last_hand_time is not None and timestamp - self._last_hand_time >= HAND_LOSS_TIMEOUT:
             self.reset()
-        if result is None or not result.hands:
+        sample = observe(result, self._classifier)
+        if sample is None:
             return None
 
         self._last_hand_time = timestamp
-        hand = result.hands[0]
-        pose = self._voting.update(self._classifier.classify(hand).pose)
-        swipe = self._detector.update(pose, hand.landmarks, timestamp, result.aspect_ratio)
+        pose = self._voting.update(sample.pose)
+        swipe = self._detector.update_point(pose, sample.anchor, timestamp, result.aspect_ratio)
         action = self._swipes.get(swipe) if swipe is not None else None
         # Fires when the pose starts, not for as long as it is held.
         if (
@@ -269,7 +312,7 @@ class ModeSwitchGesture:
     UNKNOWN that follows would read as the hand having left the pose.
     """
 
-    def __init__(self, classifier: PoseClassifier) -> None:
+    def __init__(self, classifier: HandClassifier) -> None:
         self._classifier = classifier
         self._voting = TemporalVotingFilter()
         self._last_hand_time: float | None = None
@@ -295,11 +338,12 @@ class ModeSwitchGesture:
             self._voting.reset()
             self._last_hand_time = None
             self._latched = False
-        if result is None or not result.hands:
+        sample = observe(result, self._classifier)
+        if sample is None:
             return False
 
         self._last_hand_time = timestamp
-        pose = self._voting.update(self._classifier.classify(result.hands[0]).pose)
+        pose = self._voting.update(sample.pose)
         if pose is not Pose.THREE_FINGER:
             self._held = None
             self._latched = False
@@ -335,25 +379,32 @@ class GestureControlApp:
         window: Window | None = None,
         record_path: str | Path | None = None,
         sound_player: BaseSoundPlayer | None = None,
+        backends: BackendManager | None = None,
+        classifier: SwitchableClassifier | None = None,
     ) -> None:
+        """`backends` is the manager inside a live source; without one there is no switching."""
         self.source = source
         self.mouse = mouse
         self.media = media
         self.swap = swap
         self.mode = mode
         self.window = window
+        self.backends = backends
+        # Shared by every gesture consumer, so switching it reaches all of them at once.
+        self.classifier = classifier if classifier is not None else SwitchableClassifier()
         self.summary = SessionSummary()
         self.profiler = LatencyProfiler()
         self.hud = HUDVisualizer()
         self.fsm = GestureStateMachine(
             mouse,
             CursorController(mouse.screen_bounds(), mouse.position),
+            classifier=self.classifier,
             scroll=ScrollController(mouse),
         )
-        self._fantasy = FantasyMode(self.fsm.classifier, sound_player=sound_player)
+        self._fantasy = FantasyMode(self.classifier, sound_player=sound_player)
         self._swipe_modes = {
             AppMode.SWAP: SwipeActionMode(
-                self.fsm.classifier,
+                self.classifier,
                 {
                     SwipeDirection.RIGHT: Action("next_space", swap.next_space),
                     SwipeDirection.LEFT: Action("previous_space", swap.previous_space),
@@ -361,7 +412,7 @@ class GestureControlApp:
                 },
             ),
             AppMode.MEDIA: SwipeActionMode(
-                self.fsm.classifier,
+                self.classifier,
                 {
                     SwipeDirection.RIGHT: Action("next_track", media.next_track),
                     SwipeDirection.LEFT: Action("prev_track", media.prev_track),
@@ -372,12 +423,16 @@ class GestureControlApp:
             ),
             AppMode.FANTASY: self._fantasy,
         }
-        self._mode_switch = ModeSwitchGesture(self.fsm.classifier)
+        self._mode_switch = ModeSwitchGesture(self.classifier)
         self._record_path = record_path
         self._recorder: LandmarkRecorder | None = None
         self._stop = threading.Event()
         self._last_action: str | None = None
         self._is_shut_down = False
+        self._menu_open = False
+        # Why the last backend, compare or classifier request failed, until one succeeds.
+        self._notices: dict[str, str] = {}
+        self._sync_landmark_need()
 
     def request_stop(self) -> None:
         """Ask the loop to finish. Safe from signal handlers and other threads."""
@@ -386,16 +441,137 @@ class GestureControlApp:
     def snapshot(self) -> AppSnapshot:
         swipe_mode = self._swipe_modes.get(self.mode)
         pose = swipe_mode.pose if swipe_mode is not None else self.fsm.voting.pose
-        return AppSnapshot(self.mode.value, self._state_name(), pose.name, self._last_action)
+        backend = ""
+        if self.backends is not None:
+            run = self.backends.primary
+            backend = run.name if run is not None else self.backends.effective
+        return AppSnapshot(
+            self.mode.value, self._state_name(), pose.name, self._last_action, backend
+        )
 
     def set_mode(self, mode: AppMode) -> None:
         """Switch modes. Nothing held or half-recognized survives the change."""
         if mode is self.mode:
             return
-        self._reset_gestures()
-        self._mode_switch.restart()
+        self._release_for_switch()
         self.mode = mode
+        self._sync_landmark_need()
         logger.info("mode: %s", mode.value)
+
+    def select_backend(self, name: str) -> bool:
+        """Act on `name`'s results from the next frame.
+
+        On failure the app stays on the current backend, and the HUD and the log say why.
+        """
+        backends = self.backends
+        if backends is None:
+            return False
+        if name == backends.active:
+            return True
+        reason = self._unusable_reason(name)
+        if reason is None:
+            # Released first: loading a model stalls the loop, and the model then differs.
+            self._release_for_switch()
+            if backends.select(name):
+                self._notices.pop("backend", None)
+                logger.info("backend: %s", name)
+                return True
+            reason = backends.error or f"{name}: failed to load"
+        self._notify("backend", reason)
+        return False
+
+    def cycle_backend(self) -> None:
+        """Select the next usable backend in menu order."""
+        if self.backends is None:
+            return
+        candidates = [
+            name
+            for name in self._names_after(self.backends.active)
+            if self.backends.spec(name).available
+        ]
+        if not candidates:
+            self._notify("backend", "no other model available")
+        for name in candidates:
+            if self.select_backend(name):
+                return
+
+    def set_compare(self, name: str | None) -> bool:
+        """Also run `name` on every frame, for display only; None stops comparing."""
+        backends = self.backends
+        if backends is None:
+            return False
+        if name == backends.compare:
+            return True
+        reason = None
+        if name == backends.active:
+            reason = f"{name} is already the active model"
+        elif name is not None:
+            reason = self._unusable_reason(name)
+        if reason is None:
+            self._release_for_switch()
+            if backends.set_compare(name):
+                self._notices.pop("compare", None)
+                logger.info("compare: %s", name or "off")
+                return True
+            reason = backends.error or f"{name}: failed to load"
+        self._notify("compare", reason)
+        return False
+
+    def cycle_compare(self) -> None:
+        """Step the compare backend through off and every other usable backend."""
+        backends = self.backends
+        if backends is None:
+            return
+        options: list[str | None] = [None]
+        options += [
+            spec.name for spec in backends.specs if spec.available and spec.name != backends.active
+        ]
+        if len(options) == 1:
+            self._notify("compare", "no other model to compare")
+            return
+        start = options.index(backends.compare) if backends.compare in options else 0
+        for offset in range(1, len(options) + 1):
+            if self.set_compare(options[(start + offset) % len(options)]):
+                return
+
+    def toggle_compare(self, name: str) -> bool:
+        compare = self.backends.compare if self.backends is not None else None
+        return self.set_compare(None if compare == name else name)
+
+    def set_classifier(self, name: str) -> bool:
+        """Classify joints with "rules" or "learned". On failure the current one stays."""
+        if name == self.classifier.name:
+            return True
+        # Loaded before anything is released, so a missing model changes nothing.
+        error = self.classifier.prepare(name)
+        if error is not None:
+            self._notify("classifier", error)
+            return False
+        self._release_for_switch()
+        self.classifier.use(name)
+        self._notices.pop("classifier", None)
+        logger.info("classifier: %s", name)
+        return True
+
+    def toggle_classifier(self) -> bool:
+        return self.set_classifier(LEARNED if self.classifier.name == RULES else RULES)
+
+    def handle_click(self, x: int, y: int) -> None:
+        """A left click at image pixel (x, y): the model menu is the only thing that takes one."""
+        backends = self.backends
+        if backends is None:
+            return
+        specs = backends.specs
+        hit = hit_test(model_menu_layout(len(specs)), x, y, self._menu_open)
+        if hit is None:
+            self._menu_open = False
+        elif hit.kind is HitKind.HEADER:
+            self._menu_open = not self._menu_open
+        elif hit.kind is HitKind.ROW:
+            self._menu_open = False
+            self.select_backend(specs[hit.index].name)
+        else:
+            self.toggle_compare(specs[hit.index].name)
 
     def run(self) -> SessionSummary:
         """Run until the source ends or a stop is requested, then shut down."""
@@ -404,9 +580,10 @@ class GestureControlApp:
             self.source.open()
             # Opened after the camera, so a failed start leaves no empty recording behind.
             if self._record_path is not None:
-                self._recorder = LandmarkRecorder(
-                    self._record_path, metadata={"mode": self.mode.value}
-                )
+                metadata = {"mode": self.mode.value}
+                if self.backends is not None:
+                    metadata["backend"] = self.backends.effective
+                self._recorder = LandmarkRecorder(self._record_path, metadata=metadata)
             for tick in self.source.frames(self.profiler):
                 self._step(tick)
                 if self._stop.is_set():
@@ -466,7 +643,7 @@ class GestureControlApp:
     def _step(self, tick: Tick) -> None:
         if tick.result is not None:
             self.summary.frames += 1
-            self.summary.hand_frames += bool(tick.result.hands)
+            self.summary.hand_frames += bool(tick.result.hands or tick.result.boxes)
             # Written first, so the frame that crashes the pipeline can be replayed.
             if self._recorder is not None:
                 self._recorder.record(tick.result)
@@ -479,8 +656,14 @@ class GestureControlApp:
         self.summary.states_seen.add(self._state_name())
         if self.window is not None:
             self._handle_key(self._render(tick))
+            take_clicks = getattr(self.window, "take_clicks", None)
+            for x, y in take_clicks() if take_clicks is not None else ():
+                self.handle_click(x, y)
 
     def _apply_gestures(self, tick: Tick) -> None:
+        # Only the result the app acts on comes through here; a compared one never does.
+        if tick.result is not None:
+            self.classifier.set_aspect_ratio(tick.result.aspect_ratio)
         if self._mode_switch.update(tick.result, tick.timestamp):
             self.set_mode(self._next_mode())
         swipe_mode = self._swipe_modes.get(self.mode)
@@ -501,8 +684,9 @@ class GestureControlApp:
         effects = None
         if self.mode is AppMode.FANTASY:
             effects = lambda image: self._fantasy.render(image, tick.timestamp)
+        status = self._hud_status(tick.timestamp)
         return self.window.show(
-            self.hud.draw(tick.image, tick.result, self._hud_status(tick.timestamp), effects)
+            self.hud.draw(tick.image, tick.result, status, effects, self._compare_result(tick))
         )
 
     def _handle_key(self, key: int) -> None:
@@ -510,6 +694,12 @@ class GestureControlApp:
             self.request_stop()
         elif key == ord("m"):
             self.set_mode(self._next_mode())
+        elif key == ord("b"):
+            self.cycle_backend()
+        elif key == ord("v"):
+            self.cycle_compare()
+        elif key == ord("c"):
+            self.toggle_classifier()
 
     def _next_mode(self) -> AppMode:
         modes = list(AppMode)
@@ -519,6 +709,42 @@ class GestureControlApp:
         for swipe_mode in self._swipe_modes.values():
             swipe_mode.reset()
         self.fsm.reset()
+
+    def _release_for_switch(self) -> None:
+        """What every switch does first: buttons released, no half-recognized gesture kept."""
+        self._reset_gestures()
+        self._mode_switch.restart()
+
+    def _sync_landmark_need(self) -> None:
+        # The cursor needs joints, so a gesture-only backend hands MOUSE to the fallback.
+        if self.backends is not None:
+            self.backends.need_landmarks = self.mode is AppMode.MOUSE
+
+    def _names_after(self, name: str) -> list[str]:
+        """Every other backend, in menu order, starting after `name`."""
+        names = [spec.name for spec in self.backends.specs]
+        start = names.index(name)
+        return [names[(start + offset) % len(names)] for offset in range(1, len(names))]
+
+    def _unusable_reason(self, name: str) -> str | None:
+        if name not in {spec.name for spec in self.backends.specs}:
+            return f"unknown model {name!r}"
+        if not self.backends.spec(name).available:
+            return f"{name}: no model file"
+        return None
+
+    def _notify(self, topic: str, message: str) -> None:
+        self._notices[topic] = message
+        logger.warning("%s: %s", topic, message)
+
+    def _compare_result(self, tick: Tick) -> DetectionResult | None:
+        backends = self.backends
+        if backends is None or backends.primary is None or backends.secondary is None:
+            return None
+        # Only when both runs belong to the frame being drawn.
+        if backends.primary.result is not tick.result:
+            return None
+        return backends.secondary.result
 
     def _state_name(self) -> str:
         swipe_mode = self._swipe_modes.get(self.mode)
@@ -550,6 +776,48 @@ class GestureControlApp:
             last_action=self._last_action,
             mode_progress=self._mode_switch.progress,
             next_mode=self._next_mode().name,
+            model=self._model_menu(),
+            notices=tuple(self._notices.values()),
+            classifier=self.classifier.name,
+            compare=self._compare_rows(),
+        )
+
+    def _model_menu(self) -> ModelMenu | None:
+        backends = self.backends
+        if backends is None:
+            return None
+        note = None
+        if backends.effective != backends.active:
+            note = f"-> {backends.spec(backends.effective).label} in {self.mode.name}"
+        items = tuple(
+            MenuItem(
+                spec.name,
+                spec.label,
+                spec.kind.value,
+                spec.available,
+                active=spec.name == backends.active,
+                compare=spec.name == backends.compare,
+            )
+            for spec in backends.specs
+        )
+        return ModelMenu(backends.spec(backends.active).label, items, self._menu_open, note)
+
+    def _compare_rows(self) -> tuple[CompareRow, ...]:
+        backends = self.backends
+        if backends is None or backends.primary is None or backends.secondary is None:
+            return ()
+        return tuple(self._compare_row(run) for run in (backends.primary, backends.secondary))
+
+    def _compare_row(self, run: BackendRun) -> CompareRow:
+        latency = self.backends.latency(run.name)
+        # Display only: this sample never reaches a mode, so it cannot fire or move anything.
+        sample = observe(run.result, self.classifier)
+        return CompareRow(
+            label=self.backends.spec(run.name).label,
+            p50_ms=latency[0] if latency is not None else None,
+            p95_ms=latency[1] if latency is not None else None,
+            hands=max(len(run.result.hands), len(run.result.boxes)),
+            pose=sample.pose.name if sample is not None else "-",
         )
 
     def _pinch_feedback(self) -> PinchFeedback:
@@ -563,7 +831,11 @@ class GestureControlApp:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="src.main",
-        description="Control the Mac with hand gestures. In the window: q/ESC quits, m switches mode.",
+        description=(
+            "Control the Mac with hand gestures. In the window: q/ESC quits, m switches mode, "
+            "b switches the hand model, v picks a model to compare, c switches the pose "
+            "classifier; click MODEL for the model menu."
+        ),
     )
     parser.add_argument("--headless", action="store_true", help="run without an OpenCV window")
     source = parser.add_mutually_exclusive_group()
@@ -580,7 +852,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--camera-id", type=int, default=0, metavar="INT", help="camera index")
     parser.add_argument("--no-sound", action="store_true", help="mute the FANTASY mode effects")
+    # No `choices`: a model that is unknown or missing falls back to MediaPipe, not an exit.
+    parser.add_argument(
+        "--backend",
+        default=MEDIAPIPE,
+        metavar="NAME",
+        help="hand model to start on (see --list-backends); MediaPipe if it cannot load",
+    )
+    parser.add_argument(
+        "--compare", metavar="NAME", help="also run this model on every frame and show both"
+    )
+    parser.add_argument(
+        "--list-backends", action="store_true", help="list the hand models and exit"
+    )
+    parser.add_argument(
+        "--classifier",
+        choices=CLASSIFIERS,
+        default=RULES,
+        help="how joints become poses: the hand-written rules or the learned classifier",
+    )
     return parser
+
+
+def list_backends(out: TextIO | None = None) -> None:
+    """Print every backend: name, label, kind and whether its model file is there."""
+    from src.vision.backends.registry import available_backends
+
+    rows = [("NAME", "LABEL", "KIND", "AVAILABLE")]
+    rows += [
+        (spec.name, spec.label, spec.kind.value, "yes" if spec.available else "no")
+        for spec in available_backends()
+    ]
+    widths = [max(len(row[column]) for row in rows) for column in range(3)]
+    for row in rows:
+        cells = [cell.ljust(width) for cell, width in zip(row, widths)] + [row[3]]
+        print("  ".join(cells), file=out or sys.stdout)
 
 
 def build_sound_player(args: argparse.Namespace) -> BaseSoundPlayer:
@@ -592,7 +898,10 @@ def build_sound_player(args: argparse.Namespace) -> BaseSoundPlayer:
 
 def build_app(args: argparse.Namespace) -> GestureControlApp:
     source: FrameSource
+    backends = None
     if args.replay is not None:
+        if args.backend != MEDIAPIPE or args.compare is not None:
+            logger.warning("--backend and --compare are ignored in replay, which plays results")
         source = replay = ReplaySource(args.replay, realtime=not args.headless)
         mouse: BaseMouseController = MockMouseController(clock=lambda: replay.now)
         media: BaseMediaController = MockMediaController()
@@ -600,16 +909,19 @@ def build_app(args: argparse.Namespace) -> GestureControlApp:
     else:
         # Imported only here, because Quartz loads AppKit and replay must not need either.
         from src.controller.quartz_mouse import QuartzMouseController, check_accessibility_permission
+        from src.vision.backends.manager import BackendManager
 
         if not check_accessibility_permission(prompt=True):
             logger.warning("no Accessibility permission: macOS will drop all input events")
+        # Starts on MediaPipe, and raises only if MediaPipe itself cannot load.
+        backends = BackendManager()
         source = LiveSource(
-            CameraStream(args.camera_id, width=CAMERA_WIDTH, height=CAMERA_HEIGHT), HandDetector()
+            CameraStream(args.camera_id, width=CAMERA_WIDTH, height=CAMERA_HEIGHT), backends
         )
         mouse = QuartzMouseController()
         media = QuartzMediaController()
         swap = SwapController()
-    return GestureControlApp(
+    app = GestureControlApp(
         source,
         mouse,
         media,
@@ -618,11 +930,26 @@ def build_app(args: argparse.Namespace) -> GestureControlApp:
         window=None if args.headless else OpenCvWindow(),
         record_path=args.record,
         sound_player=build_sound_player(args),
+        backends=backends,
     )
+    apply_model_options(app, args)
+    return app
+
+
+def apply_model_options(app: GestureControlApp, args: argparse.Namespace) -> None:
+    """Start on the requested models. Each one that cannot load is logged and shown on the HUD."""
+    if app.backends is not None:
+        app.select_backend(args.backend)
+        if args.compare is not None:
+            app.set_compare(args.compare)
+    app.set_classifier(args.classifier)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.list_backends:
+        list_backends()
+        return 0
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         summary = build_app(args).run()

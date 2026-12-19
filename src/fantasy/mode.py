@@ -14,9 +14,10 @@ from src.fantasy.effects.chidori import ChidoriEffect
 from src.fantasy.effects.rasengan import RasenganEffect
 from src.fantasy.engine import EffectKind, FantasyConfig, FantasyEngine, FantasyPhase
 from src.fantasy.sound import BaseSoundPlayer, MockSoundPlayer
-from src.vision.classifier import Pose, PoseClassifier, TemporalVotingFilter
+from src.vision.classifier import Pose, TemporalVotingFilter
 from src.vision.detector import DetectionResult, Hand, HandLandmark, palm_width
 from src.vision.geometry import palm_normal
+from src.vision.pose_source import HandClassifier, PoseSample, observe
 
 DEFAULT_SEED = 0
 TRIGGERS = {Pose.FIST: EffectKind.CHIDORI, Pose.OPEN_PALM: EffectKind.RASENGAN}
@@ -42,7 +43,7 @@ class FantasyMode:
 
     def __init__(
         self,
-        classifier: PoseClassifier,
+        classifier: HandClassifier,
         seed: int = DEFAULT_SEED,
         config: FantasyConfig = FantasyConfig(),
         sound_player: BaseSoundPlayer | None = None,
@@ -57,7 +58,7 @@ class FantasyMode:
             EffectKind.CHIDORI: ChidoriEffect(rng),
             EffectKind.RASENGAN: RasenganEffect(rng),
         }
-        self._hand: Hand | None = None  # Last seen, so an effect outlives a short dropout.
+        self._sample: PoseSample | None = None  # Last seen, so an effect outlives a short dropout.
 
     @property
     def pose(self) -> Pose:
@@ -80,7 +81,7 @@ class FantasyMode:
         self._track = None
         self._engine.reset()
         self._voting.reset()
-        self._hand = None
+        self._sample = None
         for effect in self._effects.values():
             effect.reset()
 
@@ -89,20 +90,24 @@ class FantasyMode:
         if self._engine.expire_hand(timestamp):
             self._voting.reset()
         trigger = None
-        hand_present = result is not None and bool(result.hands)
-        if hand_present:
-            self._hand = result.hands[0]
-            trigger = TRIGGERS.get(self._voting.update(self._observed_pose(self._hand)))
-        activated = self._engine.update(trigger, hand_present, timestamp)
+        sample = observe(result, self._classifier)
+        if sample is not None:
+            self._sample = sample
+            trigger = TRIGGERS.get(self._voting.update(self._observed_pose(sample)))
+        activated = self._engine.update(trigger, sample is not None, timestamp)
         self._sync_sound()
         return activated.value if activated is not None else None
 
     def render(self, image: np.ndarray, timestamp: float) -> None:
         """Draw the current effect, if there is one, onto `image` in place."""
         effect, level = self._engine.effect, self._engine.level
-        if effect is None or level <= 0 or self._hand is None:
+        sample = self._sample
+        if effect is None or level <= 0 or sample is None:
             return
-        anchor = _effect_anchor(self._hand, effect, image)
+        if sample.hand is not None:
+            anchor = _effect_anchor(sample.hand, effect, image)
+        else:
+            anchor = _box_effect_anchor(sample, effect, image)
         if anchor is not None:
             self._effects[effect].render(image, anchor[0], anchor[1], level, timestamp)
 
@@ -119,15 +124,17 @@ class FantasyMode:
         if track is not None and not self._sound_player.is_playing:
             self._sound_player.play(track)
 
-    def _observed_pose(self, hand: Hand) -> Pose:
+    def _observed_pose(self, sample: PoseSample) -> Pose:
         # Goes through the vote with the pose, so one bad normal cannot end a Rasengan.
-        pose = self._classifier.classify(hand).pose
+        # A box has no joints to tell the palm from the back of the hand, so its label stands.
+        hand = sample.hand
         if (
-            pose is Pose.OPEN_PALM
+            sample.pose is Pose.OPEN_PALM
+            and hand is not None
             and -palm_normal(hand.world_landmarks, hand.handedness).z < MIN_FACING_COMPONENT
         ):
             return Pose.UNKNOWN
-        return pose
+        return sample.pose
 
 
 def _effect_anchor(
@@ -139,6 +146,18 @@ def _effect_anchor(
     x = sum(point.x for point in points) / len(points) * width
     y = sum(point.y for point in points) / len(points) * height
     palm = palm_width(hand.landmarks, width / height) * height
+    if not all(math.isfinite(value) for value in (x, y, palm)):
+        return None
+    return (round(x), round(y)), max(palm * EFFECT_RADII[effect], MIN_RADIUS)
+
+
+def _box_effect_anchor(
+    sample: PoseSample, effect: EffectKind, image: np.ndarray
+) -> tuple[tuple[int, int], float] | None:
+    """`_effect_anchor` for a hand known only by its box: its center, sized from the box."""
+    height, width = image.shape[:2]
+    x, y = sample.anchor[0] * width, sample.anchor[1] * height
+    palm = sample.extent * height
     if not all(math.isfinite(value) for value in (x, y, palm)):
         return None
     return (round(x), round(y)), max(palm * EFFECT_RADII[effect], MIN_RADIUS)

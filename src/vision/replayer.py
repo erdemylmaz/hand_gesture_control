@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from src.vision.detector import DetectionResult, Hand, Landmark
+from src.vision.detector import DetectionResult, Hand, HandBox, Landmark
 from src.vision.recorder import FORMAT_VERSION
 
 logger = logging.getLogger(__name__)
@@ -81,20 +81,47 @@ class LandmarkReplayer:
                 timestamp_ms=record["timestamp_ms"],
                 image_width=width,
                 image_height=height,
-                hands=tuple(
-                    Hand(
-                        landmarks=tuple(Landmark(*map(float, p)) for p in hand["landmarks"]),
-                        world_landmarks=tuple(
-                            Landmark(*map(float, p)) for p in hand["world_landmarks"]
-                        ),
-                        handedness=hand["handedness"],
-                        handedness_score=hand["score"],
-                    )
-                    for hand in record["hands"]
-                ),
+                hands=tuple(_parse_hand(hand) for hand in record["hands"]),
+                # Optional, as files from before boxes existed have none.
+                boxes=tuple(_parse_box(box) for box in record.get("boxes", ())),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise self._error(line_number, f"malformed frame: {exc!r}") from exc
 
     def _error(self, line_number: int, message: str) -> ReplayFormatError:
         return ReplayFormatError(f"{self.path}:{line_number}: {message}")
+
+
+def _parse_hand(hand: dict[str, Any]) -> Hand:
+    _require_object(hand, "hand")
+    world_estimated = hand.get("world_estimated", False)
+    if not isinstance(world_estimated, bool):
+        raise TypeError(f"world_estimated must be a boolean, got {world_estimated!r}")
+    return Hand(
+        landmarks=tuple(Landmark(*map(float, p)) for p in hand["landmarks"]),
+        world_landmarks=tuple(Landmark(*map(float, p)) for p in hand["world_landmarks"]),
+        handedness=hand["handedness"],
+        handedness_score=hand["score"],
+        world_estimated=world_estimated,
+    )
+
+
+def _parse_box(box: dict[str, Any]) -> HandBox:
+    _require_object(box, "box")
+    label = box.get("label")
+    if label is not None and not isinstance(label, str):
+        raise TypeError(f"box label must be a string or null, got {label!r}")
+    return HandBox(
+        x=float(box["x"]),
+        y=float(box["y"]),
+        width=float(box["width"]),
+        height=float(box["height"]),
+        score=float(box["score"]),
+        label=label,
+    )
+
+
+def _require_object(value: object, name: str) -> None:
+    # Raised as TypeError, so that it is reported as a malformed frame and not a crash.
+    if not isinstance(value, dict):
+        raise TypeError(f"{name} is not an object: {value!r}")
