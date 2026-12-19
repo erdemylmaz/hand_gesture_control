@@ -77,6 +77,15 @@ class Action(NamedTuple):
     run: Callable[[], None]
 
 
+class AppSnapshot(NamedTuple):
+    """What the app made of the latest frame. The benchmark reads this after each tick."""
+
+    mode: str  # `AppMode` value.
+    state: str
+    pose: str  # `Pose` name, after temporal voting.
+    last_action: str | None
+
+
 @dataclass(frozen=True)
 class Tick:
     """One pass of the loop. `result` is None if the camera produced nothing in time."""
@@ -373,6 +382,11 @@ class GestureControlApp:
     def request_stop(self) -> None:
         """Ask the loop to finish. Safe from signal handlers and other threads."""
         self._stop.set()
+
+    def snapshot(self) -> AppSnapshot:
+        swipe_mode = self._swipe_modes.get(self.mode)
+        pose = swipe_mode.pose if swipe_mode is not None else self.fsm.voting.pose
+        return AppSnapshot(self.mode.value, self._state_name(), pose.name, self._last_action)
 
     def set_mode(self, mode: AppMode) -> None:
         """Switch modes. Nothing held or half-recognized survives the change."""

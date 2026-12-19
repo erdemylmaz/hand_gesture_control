@@ -7,3 +7,9 @@ __pycache__/
 *.log
 records/
 scratch/
+# Model files and benchmark data are fetched or produced locally, never committed.
+models/*.onnx
+models/*.npz
+models/dev/
+models/weights/
+benchmarks/data/

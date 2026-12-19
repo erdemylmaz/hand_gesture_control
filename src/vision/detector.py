@@ -61,6 +61,9 @@ class Hand:
     world_landmarks: tuple[Landmark, ...]  # Metres, origin near the hand's center.
     handedness: str  # "Left" or "Right"; assumes a mirrored input image.
     handedness_score: float
+    # True when `world_landmarks` were built from the image landmarks (flat, z = 0) by a
+    # backend that predicts 2D joints only. Ratios and in-plane angles still hold.
+    world_estimated: bool = False
 
     def __post_init__(self) -> None:
         if len(self.landmarks) != NUM_LANDMARKS or len(self.world_landmarks) != NUM_LANDMARKS:
@@ -71,11 +74,30 @@ class Hand:
 
 
 @dataclass(frozen=True)
+class HandBox:
+    """A hand's bounding box, normalized to image width/height, origin at the top left."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    score: float = 1.0
+    label: str | None = None  # Gesture class name, from backends that predict one.
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.x + self.width / 2, self.y + self.height / 2
+
+
+@dataclass(frozen=True)
 class DetectionResult:
     timestamp_ms: int
     image_width: int
     image_height: int
     hands: tuple[Hand, ...]
+    # Filled by backends that predict boxes. A backend with joints keeps `boxes[i]` for
+    # `hands[i]`; a gesture detector has boxes and no hands.
+    boxes: tuple[HandBox, ...] = ()
 
     def __post_init__(self) -> None:
         if self.image_width <= 0 or self.image_height <= 0:
