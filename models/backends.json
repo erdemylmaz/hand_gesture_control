@@ -1,0 +1,20 @@
+{
+  "backends": [
+    {"name": "joints-yolo26n", "label": "YOLO26n joints (ours)", "kind": "joints",
+     "file": "weights/joints-yolo26n.onnx", "options": {"conf": 0.25, "max_hands": 1, "keypoint_policy": "keep"}},
+    {"name": "joints-yolo26s", "label": "YOLO26s joints (ours)", "kind": "joints",
+     "file": "weights/joints-yolo26s.onnx", "options": {"conf": 0.25, "max_hands": 1, "keypoint_policy": "keep"}},
+    {"name": "joints-yolo11n", "label": "YOLO11n joints (ours)", "kind": "joints",
+     "file": "weights/joints-yolo11n.onnx", "options": {"conf": 0.25, "max_hands": 1, "keypoint_policy": "keep"}},
+    {"name": "gestures-yolo26n", "label": "YOLO26n gestures (ours)", "kind": "gestures",
+     "file": "weights/gestures-yolo26n.onnx", "options": {"conf": 0.25, "max_hands": 1}},
+    {"name": "gestures-yolo26s", "label": "YOLO26s gestures (ours)", "kind": "gestures",
+     "file": "weights/gestures-yolo26s.onnx", "options": {"conf": 0.25, "max_hands": 1}},
+    {"name": "gestures-yolo11n", "label": "YOLO11n gestures (ours)", "kind": "gestures",
+     "file": "weights/gestures-yolo11n.onnx", "options": {"conf": 0.25, "max_hands": 1}},
+    {"name": "gestures-yolov10n", "label": "YOLOv10n gestures (ours)", "kind": "gestures",
+     "file": "weights/gestures-yolov10n.onnx", "options": {"conf": 0.25, "max_hands": 1}},
+    {"name": "gestures-hagrid-yolov10n", "label": "YOLOv10n gestures (HaGRID authors' reference)", "kind": "gestures",
+     "file": "weights/gestures-hagrid-yolov10n.onnx", "options": {"conf": 0.25, "max_hands": 1}}
+  ]
+}

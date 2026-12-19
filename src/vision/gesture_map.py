@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from src.vision.classifier import Pose
 
-# HaGRIDv2: 33 gestures and "no_gesture".
+# HaGRIDv2: 33 gestures and "no_gesture". Models order them differently (the HaGRID authors'
+# detector does), so a class index is read through the model's own names, never this tuple.
 HAGRID_CLASSES: tuple[str, ...] = (
     "call", "dislike", "fist", "four", "like", "mute", "ok", "one", "palm", "peace",
     "peace_inverted", "rock", "stop", "stop_inverted", "three", "three2", "two_up",
