@@ -874,6 +874,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=AppMode.MOUSE.value,
     )
     parser.add_argument("--camera-id", type=int, default=0, metavar="INT", help="camera index")
+    parser.add_argument(
+        "--camera",
+        default=None,
+        metavar="NAME",
+        help='"builtin" (the MacBook camera, never an iPhone) or part of a camera name; overrides --camera-id',
+    )
     parser.add_argument("--no-sound", action="store_true", help="mute the FANTASY mode effects")
     # No `choices`: a model that is unknown or missing falls back to MediaPipe, not an exit.
     parser.add_argument(
@@ -938,9 +944,13 @@ def build_app(args: argparse.Namespace) -> GestureControlApp:
             logger.warning("no Accessibility permission: macOS will drop all input events")
         # Starts on MediaPipe, and raises only if MediaPipe itself cannot load.
         backends = BackendManager()
-        source = LiveSource(
-            CameraStream(args.camera_id, width=CAMERA_WIDTH, height=CAMERA_HEIGHT), backends
-        )
+        camera_id = args.camera_id
+        if args.camera is not None:
+            from src.camera.devices import resolve_camera
+
+            camera_id, camera_name = resolve_camera(args.camera)
+            logger.info("camera: %s", camera_name)
+        source = LiveSource(CameraStream(camera_id, width=CAMERA_WIDTH, height=CAMERA_HEIGHT), backends)
         mouse = QuartzMouseController()
         media = QuartzMediaController()
         swap = SwapController()

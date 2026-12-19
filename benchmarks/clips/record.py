@@ -547,7 +547,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--subject", default="s01", help="who is filmed, as an id (default s01)")
     parser.add_argument("--seed", type=int, default=1, help="script order (default 1)")
     parser.add_argument("--hand", choices=("right", "left"), default="right", help="hand used for the gestures")
-    parser.add_argument("--camera-id", type=int, default=0)
+    parser.add_argument(
+        "--camera",
+        default="builtin",
+        help='"builtin" (the MacBook camera, never an iPhone), an OpenCV index, or part of a camera name',
+    )
+    parser.add_argument("--list-cameras", action="store_true", help="print the cameras and exit")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--pose-reps", type=int, default=3)
     parser.add_argument("--swipe-reps", type=int, default=3)
@@ -563,12 +568,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
     script = build_script(args.seed, pose_reps=args.pose_reps, swipe_reps=args.swipe_reps)
     planned = script_seconds(script)
+    if args.list_cameras:
+        from src.camera.devices import describe, list_cameras
+
+        print(describe(list_cameras()))
+        return 0
     if args.dry_run:
         for number, segment in enumerate(script, 1):
             print(f"{number:3d}  {segment.timing.total:4.1f} s  {segment.kind:10s} {segment.title}")
         print(f"{len(script)} segments, {planned / 60:.1f} min without pauses")
         return 0
 
+    from src.camera.devices import resolve_camera
+
+    try:
+        camera_index, camera_name = resolve_camera(args.camera)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
+    print(f"camera: {camera_name}")
     for path in clean_stale_partials(args.out) if args.out.is_dir() else []:
         print(f"removed a partial file left by an interrupted take: {path}")
     created = time.localtime()
@@ -580,7 +598,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "subject": args.subject,
         "seed": args.seed,
         "hand": args.hand,
-        "camera_id": args.camera_id,
+        "camera_id": camera_index,
+        "camera_name": camera_name,
         "requested_size": list(CAMERA_SIZE),
         "nominal_fps": NOMINAL_FPS,
         "mirrored": True,
@@ -598,7 +617,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "tool": "benchmarks.clips.record",
     }
     print(f"{len(script)} segments, about {planned / 60:.1f} min. The window has the prompts; keys p, r, q.")
-    camera = CameraStream(args.camera_id, width=CAMERA_SIZE[0], height=CAMERA_SIZE[1], mirror=True)
+    camera = CameraStream(camera_index, width=CAMERA_SIZE[0], height=CAMERA_SIZE[1], mirror=True)
     recorder = Recorder(camera, PromptWindow(), args.out, clip_id, header, script)
     try:
         result = recorder.run()
