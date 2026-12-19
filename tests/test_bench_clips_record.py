@@ -1,7 +1,7 @@
 """The prompted recorder: segment timing, review screen, retry, back, skip, pause, abort.
 
 Frames are 0.125 s apart (exact in floating point). With the protocol timings a rest
-segment is 4 + 6 + 1 s = 88 frames, a pose segment 4 + 2 + 1 s = 56, and the review
+segment is 4 + 6 + 1 s = 88 frames, a pose segment 4 + 3.5 + 1 s = 68, and the review
 screen after each segment 2.5 s = 20 frames.
 """
 
@@ -22,7 +22,7 @@ from src.camera.stream import CameraError, Frame
 DT = 0.125
 T0 = 50.0
 SCRIPT = [PlannedSegment(REST, "hands_out_of_view", 1), PlannedSegment(POSE, "PINCH", 1)]
-THREE = [*SCRIPT, PlannedSegment(SWIPE, "LEFT", 1)]  # Swipe: 4 + 2.5 + 1 s = 60 frames.
+THREE = [*SCRIPT, PlannedSegment(SWIPE, "LEFT", 1)]  # Swipe: 4 + 3.5 + 1 s = 68 frames.
 GB = 1024**3
 
 
@@ -49,14 +49,14 @@ def test_segments_advance_on_capture_time_with_a_review_after_each():
     controller = record.TakeController(SCRIPT)
     kept = feed(controller, 220)
     assert controller.done
-    assert kept == list(range(184))  # 88 + 20 + 56 + 20; frame 184 ends the take: not kept.
+    assert kept == list(range(196))  # 88 + 20 + 68 + 20; frame 196 ends the take: not kept.
     assert controller.segments == [
         Segment(0, REST, "hands_out_of_view", 1, 0, 32, 80, 88),
-        Segment(1, POSE, "PINCH", 1, 108, 140, 156, 164),
+        Segment(1, POSE, "PINCH", 1, 108, 140, 168, 176),
     ]
     assert controller.voids == [
         {"from_frame": 88, "to_frame": 108, "reason": "review"},
-        {"from_frame": 164, "to_frame": 184, "reason": "review"},
+        {"from_frame": 176, "to_frame": 196, "reason": "review"},
     ]
     assert covered(controller)
 
@@ -259,15 +259,15 @@ def test_a_finished_take_leaves_a_video_and_labels_that_agree(tmp_path):
     result = make_recorder(tmp_path, camera, window).run()
     assert sorted(path.name for path in tmp_path.iterdir()) == ["take.jsonl", "take.mp4"]
     clip = read_labels(result.labels)
-    assert clip.frame_count == result.frames == 184
-    assert [segment.span_end_frame for segment in clip.segments] == [88, 164]
+    assert clip.frame_count == result.frames == 196
+    assert [segment.span_end_frame for segment in clip.segments] == [88, 176]
     assert clip.header["width"] == 64 and clip.header["height"] == 48
     assert clip.footer["completed"] is True and clip.footer["seq_gaps"] == 0
     assert clip.footer["review_frames"] == 40 and clip.footer["voided_frames"] == 0
     assert clip.footer["skipped_segments"] == []
     assert clip.timestamps[:2] == (T0, T0 + DT)
     decoded = list(iter_frames(clip))
-    assert len(decoded) == 184
+    assert len(decoded) == 196
     # The clean camera frame is encoded, not the canvas with the prompt.
     assert abs(float(decoded[40].mean()) - 80) < 4
     assert window.shown[0] == (screen.canvas_size(64, 48)[1], screen.canvas_size(64, 48)[0], 3)
@@ -276,7 +276,7 @@ def test_a_finished_take_leaves_a_video_and_labels_that_agree(tmp_path):
 
 def test_keys_drive_the_take_and_a_skip_never_reaches_the_labels(tmp_path):
     # Retry REST in its review (Caps Lock on), skip PINCH in its cue, continue after SWIPE.
-    keys = {95: ord("R"), 220: ord("s"), 285: ord(" ")}
+    keys = {95: ord("R"), 220: ord("s"), 292: ord(" ")}
     result = make_recorder(tmp_path, FakeCamera(400), FakeWindow(keys), script=THREE).run()
     clip = read_labels(result.labels)
     assert [segment.index for segment in clip.segments] == [0, 2]
@@ -375,7 +375,7 @@ def test_stale_partials_are_removed_but_recent_ones_kept(tmp_path):
 def test_dry_run_prints_the_script_without_a_camera(capsys):
     assert record.main(["--condition", "dim", "--dry-run", "--seed", "3"]) == 0
     out = capsys.readouterr().out
-    assert "48 segments" in out and "SWIPE" in out and "KAYDIR" in out and "8.3 min" in out
+    assert "48 segments" in out and "SWIPE" in out and "KAYDIR" in out and "9.1 min" in out
 
 
 def test_condition_must_be_a_slug(capsys):

@@ -19,7 +19,7 @@ them. The result files hold only numbers, ids and hashes.
 
 ## 1. Filming session
 
-Plan on three takes of about 8.5 minutes each (the default script, `clips-v2`, is 6.3 minutes
+Plan on three takes of about 9 minutes each (the default script, `clips-v2`, is 7.1 minutes
 of prompts plus 2.0 minutes of review screens; space on a review screen shortens it). Use one
 subject, the same camera, and the camera position the app is normally used from.
 
@@ -56,13 +56,13 @@ Rest and distractor segments and the review screen also show the next prompt as 
 
 | Kind | Targets | Repeats (default) | Cue / active / release, s |
 |---|---|---|---|
-| pose | POINTING, PINCH, MIDDLE_PINCH, FIST, TWO_FINGER, OPEN_PALM, THUMBS_UP, THREE_FINGER | 3 each | 4.0 / 2.0 / 1.0 |
-| swipe | LEFT, RIGHT, UP, DOWN: open palm, still about half a second, one quick sweep, hand down | 3 each | 4.0 / 2.5 / 1.0 |
+| pose | POINTING, PINCH, MIDDLE_PINCH, FIST, TWO_FINGER, OPEN_PALM, THUMBS_UP, THREE_FINGER | 3 each | 4.0 / 3.5 / 1.0 |
+| swipe | LEFT, RIGHT, UP, DOWN: open palm, still about half a second, one quick sweep, hand down | 3 each | 4.0 / 3.5 / 1.0 |
 | rest | hands out of view | 4 | 4.0 / 6.0 / 1.0 |
 | distractor | scratch head, drink, type, wave, touch face, phone | one each | 4.0 / 5.0 / 1.0 |
-| two hands | both open palms | 2 | 4.0 / 2.5 / 1.0 |
+| two hands | both open palms | 2 | 4.0 / 3.5 / 1.0 |
 
-48 segments: 377 s of prompts plus 48 review screens of 2.5 s, about 8.3 minutes without
+48 segments: 427 s of prompts plus 48 review screens of 2.5 s, about 9.1 minutes without
 pauses. `--pose-reps 2 --swipe-reps 2` gives a shorter take. The same prompt never runs
 twice in a row. Rests, distractors and two-hand segments are spread evenly through the take.
 

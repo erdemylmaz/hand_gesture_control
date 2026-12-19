@@ -39,8 +39,8 @@ def test_default_script_covers_every_prompt_and_its_length():
     assert sorted(target for kind, target in kinds if kind == DISTRACTOR) == sorted(DISTRACTOR_PROMPTS)
     assert sum(kind == TWO_HANDS for kind, _ in kinds) == 2
     # 24 poses x 7 s + 12 swipes x 7.5 s + 4 rests x 11 s + 6 distractors x 10 s + 2 x 7.5 s.
-    assert script_seconds(script) == pytest.approx(377.0)
-    assert script_seconds(script, REVIEW_SECONDS) == pytest.approx(377.0 + 48 * REVIEW_SECONDS)
+    assert script_seconds(script) == pytest.approx(427.0)
+    assert script_seconds(script, REVIEW_SECONDS) == pytest.approx(427.0 + 48 * REVIEW_SECONDS)
 
 
 @pytest.mark.parametrize("seed", range(40))

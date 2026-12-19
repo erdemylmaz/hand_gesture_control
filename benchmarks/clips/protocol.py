@@ -193,11 +193,11 @@ class Timing:
 # A long cue (hands down, read what comes next) and a short active phase: a pose is formed
 # and held well within 2 s, and the app votes 3 of 5 frames.
 TIMINGS = {
-    POSE: Timing(cue=4.0, active=2.0, release=1.0),
-    SWIPE: Timing(cue=4.0, active=2.5, release=1.0),
+    POSE: Timing(cue=4.0, active=3.5, release=1.0),
+    SWIPE: Timing(cue=4.0, active=3.5, release=1.0),
     REST: Timing(cue=4.0, active=6.0, release=1.0),
     DISTRACTOR: Timing(cue=4.0, active=5.0, release=1.0),
-    TWO_HANDS: Timing(cue=4.0, active=2.5, release=1.0),
+    TWO_HANDS: Timing(cue=4.0, active=3.5, release=1.0),
 }
 # The review screen after each segment (retry, back, skip, continue). Its frames belong to
 # no segment; space ends it early.
