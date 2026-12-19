@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "data_root": "/content/hg/data",
+  "train": {
+    "imgsz": 512,
+    "epochs": 16,
+    "batch": 32,
+    "seed": 0,
+    "deterministic": true,
+    "workers": 8,
+    "optimizer": "SGD",
+    "close_mosaic": 2,
+    "patience": 100,
+    "amp": true,
+    "cache": false,
+    "plots": false,
+    "val": true,
+    "hsv_h": 0.015,
+    "hsv_s": 0.7,
+    "hsv_v": 0.4,
+    "degrees": 0.0,
+    "translate": 0.1,
+    "scale": 0.5,
+    "shear": 0.0,
+    "perspective": 0.0,
+    "flipud": 0.0,
+    "fliplr": 0.5,
+    "mosaic": 1.0,
+    "mixup": 0.0,
+    "lr0": 0.01,
+    "momentum": 0.937,
+    "weight_decay": 0.0005
+  },
+  "sessions": {
+    "hgc": [
+      "joints-yolo26n",
+      "gestures-yolo26n",
+      "joints-yolo11n",
+      "joints-yolo26s",
+      "gestures-yolo11n",
+      "gestures-yolov10n",
+      "gestures-yolo26s",
+      "hands-yolov10n"
+    ]
+  },
+  "minutes_per_epoch": {
+    "joints-yolo26n": 6.74,
+    "gestures-yolo26n": 4.48,
+    "joints-yolo11n": 4.22,
+    "joints-yolo26s": 10.12,
+    "gestures-yolo11n": 3.61,
+    "gestures-yolov10n": 4.67,
+    "gestures-yolo26s": 7.27,
+    "hands-yolov10n": 4.67
+  },
+  "default_minutes_per_epoch": 10,
+  "overhead_minutes": 8,
+  "event_every_epochs": 5,
+  "export_check_sizes": [
+    320,
+    416,
+    512
+  ],
+  "probe_note": "minutes_per_epoch measured on hgc (T4, 8 vCPU) 2026-12-19 by `training.pilot probe`: steady-state seconds per batch on 5% of train x 1500 batches + one full val pass; hands-yolov10n uses the gestures-yolov10n value. deterministic=false and cache=ram gave no speed-up (6.80 and 6.90 vs 6.74 min for joints-yolo26n), so the defaults stay.",
+  "optimizer_note": "optimizer fixed to SGD (lr0 0.01, momentum 0.937, the Ultralytics defaults) for every candidate: with 16 epochs optimizer=auto picks MuSGD, which ran joints-yolo26n at 3.3 it/s instead of the 3.9 it/s measured in the probes (the probes, with 75 iterations, had run AdamW)."
+}

@@ -13,3 +13,4 @@ models/*.npz
 models/dev/
 models/weights/
 benchmarks/data/
+training/colab/logs/

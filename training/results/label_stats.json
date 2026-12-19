@@ -1,0 +1,210 @@
+{
+ "train": {
+  "images": 48000,
+  "hands": 66704,
+  "hands_with_landmarks": 58365,
+  "hands_without_landmarks": 8339,
+  "joints_outside_image_marked_invisible": 2796,
+  "hands_per_image": {
+   "1": 29296,
+   "2": 18704
+  },
+  "hand_classes": {
+   "call": 1412,
+   "dislike": 1412,
+   "fist": 1412,
+   "four": 1412,
+   "like": 1412,
+   "mute": 1412,
+   "ok": 1412,
+   "one": 1412,
+   "palm": 1412,
+   "peace": 1412,
+   "peace_inverted": 1412,
+   "rock": 1412,
+   "stop": 1412,
+   "stop_inverted": 1412,
+   "three": 1412,
+   "three2": 1412,
+   "two_up": 1411,
+   "two_up_inverted": 1411,
+   "grabbing": 1412,
+   "grip": 1412,
+   "hand_heart": 2824,
+   "hand_heart2": 2824,
+   "holy": 2824,
+   "little_finger": 1412,
+   "middle_finger": 1412,
+   "point": 1412,
+   "take_picture": 2824,
+   "three3": 1411,
+   "three_gun": 1411,
+   "thumb_index": 1411,
+   "thumb_index2": 2822,
+   "timeout": 2822,
+   "xsign": 2822,
+   "no_gesture": 10235
+  },
+  "box_side_rel_quantiles_5_25_50_75_95": [
+   0.0663,
+   0.1079,
+   0.1414,
+   0.1821,
+   0.2606
+  ],
+  "box_side_px_at_long_side_512_quantiles_5_25_50_75_95": [
+   28.4,
+   46.3,
+   61.2,
+   79.4,
+   114.9
+  ],
+  "box_px_at_512_small_lt32_medium_lt96_large": [
+   5179,
+   53592,
+   7933
+  ]
+ },
+ "val": {
+  "images": 6000,
+  "hands": 8420,
+  "hands_with_landmarks": 7465,
+  "hands_without_landmarks": 955,
+  "joints_outside_image_marked_invisible": 405,
+  "hands_per_image": {
+   "1": 3580,
+   "2": 2420
+  },
+  "hand_classes": {
+   "call": 177,
+   "dislike": 177,
+   "fist": 177,
+   "four": 177,
+   "like": 177,
+   "mute": 177,
+   "ok": 177,
+   "one": 177,
+   "palm": 176,
+   "peace": 176,
+   "peace_inverted": 176,
+   "rock": 176,
+   "stop": 176,
+   "stop_inverted": 176,
+   "three": 176,
+   "three2": 176,
+   "two_up": 176,
+   "two_up_inverted": 176,
+   "grabbing": 177,
+   "grip": 177,
+   "hand_heart": 354,
+   "hand_heart2": 354,
+   "holy": 354,
+   "little_finger": 177,
+   "middle_finger": 177,
+   "point": 176,
+   "take_picture": 352,
+   "three3": 176,
+   "three_gun": 176,
+   "thumb_index": 176,
+   "thumb_index2": 352,
+   "timeout": 352,
+   "xsign": 352,
+   "no_gesture": 1362
+  },
+  "box_side_rel_quantiles_5_25_50_75_95": [
+   0.0651,
+   0.1044,
+   0.1359,
+   0.1745,
+   0.2473
+  ],
+  "box_side_px_at_long_side_512_quantiles_5_25_50_75_95": [
+   28.2,
+   44.5,
+   58.7,
+   75.7,
+   109.3
+  ],
+  "box_px_at_512_small_lt32_medium_lt96_large": [
+   687,
+   6931,
+   802
+  ]
+ },
+ "test": {
+  "images": 6000,
+  "hands": 8309,
+  "hands_with_landmarks": 7352,
+  "hands_without_landmarks": 957,
+  "joints_outside_image_marked_invisible": 391,
+  "hands_per_image": {
+   "1": 3691,
+   "2": 2309
+  },
+  "hand_classes": {
+   "call": 177,
+   "dislike": 177,
+   "fist": 177,
+   "four": 177,
+   "like": 177,
+   "mute": 177,
+   "ok": 177,
+   "one": 177,
+   "palm": 176,
+   "peace": 176,
+   "peace_inverted": 176,
+   "rock": 176,
+   "stop": 176,
+   "stop_inverted": 176,
+   "three": 176,
+   "three2": 176,
+   "two_up": 176,
+   "two_up_inverted": 176,
+   "grabbing": 177,
+   "grip": 177,
+   "hand_heart": 354,
+   "hand_heart2": 354,
+   "holy": 354,
+   "little_finger": 177,
+   "middle_finger": 177,
+   "point": 176,
+   "take_picture": 352,
+   "three3": 176,
+   "three_gun": 176,
+   "thumb_index": 176,
+   "thumb_index2": 352,
+   "timeout": 352,
+   "xsign": 352,
+   "no_gesture": 1251
+  },
+  "box_side_rel_quantiles_5_25_50_75_95": [
+   0.0727,
+   0.1119,
+   0.1437,
+   0.1832,
+   0.2545
+  ],
+  "box_side_px_at_long_side_512_quantiles_5_25_50_75_95": [
+   31.2,
+   48.0,
+   62.4,
+   80.3,
+   112.2
+  ],
+  "box_px_at_512_small_lt32_medium_lt96_large": [
+   466,
+   6878,
+   965
+  ]
+ },
+ "original_image_sizes_top": {
+  "512x683": 37106,
+  "683x512": 4152,
+  "910x512": 2790,
+  "512x910": 2639,
+  "512x684": 2095,
+  "512x686": 1822,
+  "512x512": 1236,
+  "512x682": 1054
+ }
+}
