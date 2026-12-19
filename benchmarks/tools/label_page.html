@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joint labelling</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#16181d;color:#e8e8e8;font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:100vh}
+#stage{position:relative;overflow:hidden;background:#000;cursor:crosshair}
+canvas{display:block}
+aside{padding:14px 16px;overflow-y:auto;border-left:1px solid #2c3038}
+h1{font-size:18px;margin:0 0 6px}
+.tr{color:#f2cf6b}
+.muted{color:#9aa0aa;font-size:13px}
+.ask{font-size:22px;font-weight:700;color:#ffd23f;margin:4px 0 0}
+.bar{height:8px;background:#30343c;border-radius:4px;margin:8px 0}
+.bar div{height:100%;background:#4fc36b;border-radius:4px}
+input{font:inherit;padding:6px 8px;width:100%;background:#22252c;color:#eee;border:1px solid #3a3f48;border-radius:6px}
+button{font:inherit;padding:8px 10px;margin:3px 3px 0 0;background:#2d6cdf;color:#fff;border:0;border-radius:6px;cursor:pointer}
+button.alt{background:#3a3f48}
+button:disabled{opacity:.4;cursor:default}
+kbd{background:#2c3038;border-radius:4px;padding:0 5px;font-size:12px}
+ul{padding-left:18px;margin:6px 0}
+li{margin:2px 0}
+#done{display:none;background:#1f3a26;padding:10px;border-radius:8px;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<div id="stage"><canvas id="view"></canvas></div>
+<aside>
+<h1>Joint labelling <span class="tr">· Eklem etiketleme</span></h1>
+<div class="muted" id="meta"></div>
+<label class="muted" for="name">Your name · Adın</label>
+<input id="name" autocomplete="off">
+<div class="bar"><div id="progress"></div></div>
+<div class="muted" id="count"></div>
+<div class="muted" id="target"></div>
+<div id="askbox">
+<div class="muted">Click · Tıkla:</div>
+<div class="ask" id="ask"></div>
+<div class="muted" id="asknum"></div>
+</div>
+<canvas id="diagram" width="300" height="330"></canvas>
+<div>
+<button id="save">Save &amp; next · Kaydet</button>
+<button class="alt" id="undo">Undo · Geri al</button>
+<button class="alt" id="hidden">Hidden · Görünmüyor</button>
+<button class="alt" id="skip">Skip frame · Atla</button>
+<button class="alt" id="prev">Previous · Önceki</button>
+<button class="alt" id="reset">Whole frame · Tümü</button>
+</div>
+<div id="done">All frames of this part are done. · Bu parçadaki tüm kareler bitti.</div>
+<p><button id="download">Download labels · Etiketleri indir</button></p>
+<ul class="muted">
+<li>Click each joint in order: wrist, then each finger from base to tip, thumb first. · Sırayla tıkla: bilek, sonra her parmak kökten uca, önce başparmak.</li>
+<li>Blurred? Click where it is. Only if you cannot see it at all: <kbd>h</kbd>. · Bulanıksa yine de tıkla; hiç görünmüyorsa <kbd>h</kbd>.</li>
+<li>No clear hand in the frame: <kbd>s</kbd>. · Net el yoksa <kbd>s</kbd>.</li>
+<li><kbd>u</kbd> undo · <kbd>Enter</kbd> save &amp; next · <kbd>b</kbd> previous · <kbd>z</kbd> whole frame</li>
+<li>Mouse wheel zooms at the cursor; drag with the right button or Shift+drag to move. · Tekerlek yakınlaştırır; sağ tuş veya Shift ile sürükle.</li>
+<li>Work is saved in this browser as you go. When done, Download labels and send the file to Erdem. · İş tarayıcıda kaydedilir; bitince indir ve dosyayı Erdem'e gönder.</li>
+</ul>
+</aside>
+</main>
+<script>
+{
+const P = /*PACK_DATA*/null;
+const KEY = `joint-labels:${P.pack}:${P.part}`;
+const $ = id => document.getElementById(id);
+const stage = $('stage'), view = $('view'), ctx = view.getContext('2d'), dia = $('diagram'), dctx = dia.getContext('2d');
+let store = {name: '', results: {}};
+try { store = JSON.parse(localStorage.getItem(KEY)) || store; } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+const images = P.frames.map(f => { const im = new Image(); im.src = 'data:image/jpeg;base64,' + f.jpeg; return im; });
+let index = P.frames.findIndex(f => !store.results[f.id]);
+if (index < 0) index = P.frames.length - 1;
+let clicks = [], started = Date.now();
+let zoom = 1, ox = 0, oy = 0, drag = null;
+$('name').value = store.name || '';
+$('name').addEventListener('input', e => { store.name = e.target.value.trim(); save(); });
+$('meta').textContent = `Part ${P.part} of ${P.parts} · Parça ${P.part}/${P.parts} · ${P.frames.length} frames`;
+
+function frame() { return P.frames[index]; }
+function fit() {
+  const f = frame(); const w = stage.clientWidth, h = stage.clientHeight;
+  view.width = w; view.height = h;
+  zoom = Math.min(w / f.width, h / f.height); ox = (w - f.width * zoom) / 2; oy = (h - f.height * zoom) / 2;
+}
+function toImage(x, y) { return [(x - ox) / zoom, (y - oy) / zoom]; }
+function load(i) {
+  index = Math.max(0, Math.min(P.frames.length - 1, i));
+  const r = store.results[frame().id];
+  clicks = r && r.status === 'labelled' ? P.joints.map(n => r.joints[n]) : [];
+  started = Date.now(); fit(); draw();
+}
+function draw() {
+  const f = frame(), im = images[index];
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, view.width, view.height);
+  if (im.complete) ctx.drawImage(im, ox, oy, f.width * zoom, f.height * zoom); else im.onload = draw;
+  const pts = clicks.map(c => c && [ox + c[0] * zoom, oy + c[1] * zoom]);
+  ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.7)';
+  for (const [a, b] of P.bones) if (pts[a] && pts[b]) { ctx.beginPath(); ctx.moveTo(...pts[a]); ctx.lineTo(...pts[b]); ctx.stroke(); }
+  pts.forEach((p, j) => { if (!p) return; ctx.fillStyle = j === pts.length - 1 ? '#ffd23f' : '#4fc36b'; ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, 7); ctx.fill(); });
+  const done = Object.keys(store.results).length;
+  $('progress').style.width = (100 * done / P.frames.length) + '%';
+  $('count').textContent = `Frame ${index + 1} of ${P.frames.length} · ${done} done / bitti`;
+  $('target').textContent = `Prompted pose · İstenen poz: ${f.target}` + (store.results[f.id] ? `  (saved: ${store.results[f.id].status})` : '');
+  const cur = clicks.length;
+  $('ask').textContent = cur < P.joints.length ? P.joints[cur].replaceAll('_', ' ') : 'All placed · Hepsi tamam: Enter';
+  $('asknum').textContent = cur < P.joints.length ? `joint ${cur + 1} of ${P.joints.length}` : '';
+  $('save').disabled = cur < P.joints.length;
+  $('done').style.display = done === P.frames.length ? 'block' : 'none';
+  drawDiagram();
+}
+function drawDiagram() {
+  dctx.fillStyle = '#16181d'; dctx.fillRect(0, 0, dia.width, dia.height);
+  const D = P.diagram.map(([x, y]) => [x + 40, y + 10]);
+  dctx.strokeStyle = '#555'; dctx.lineWidth = 1;
+  for (const [a, b] of P.bones) { dctx.beginPath(); dctx.moveTo(...D[a]); dctx.lineTo(...D[b]); dctx.stroke(); }
+  D.forEach((p, j) => {
+    const cur = j === clicks.length, placed = j < clicks.length;
+    dctx.fillStyle = cur ? '#ffd23f' : placed ? (clicks[j] ? '#4fc36b' : '#e05555') : '#888';
+    dctx.beginPath(); dctx.arc(p[0], p[1], cur ? 8 : 4, 0, 7); dctx.fill();
+    dctx.fillStyle = '#9aa0aa'; dctx.font = '10px system-ui'; dctx.fillText(j, p[0] + 7, p[1] - 5);
+  });
+  dctx.fillStyle = '#9aa0aa'; dctx.font = '11px system-ui';
+  dctx.fillText('right hand, palm to camera (as on screen)', 10, 322);
+}
+function record(status) {
+  const f = frame();
+  store.results[f.id] = {
+    status, width: f.width, height: f.height,
+    joints: status === 'labelled' ? Object.fromEntries(P.joints.map((n, j) => [n, clicks[j] ? clicks[j].map(v => Math.round(v * 100) / 100) : null])) : null,
+    seconds: Math.round((Date.now() - started) / 100) / 10, at: new Date().toISOString(),
+  };
+  save();
+  const next = P.frames.findIndex((g, i) => i > index && !store.results[g.id]);
+  load(next >= 0 ? next : Math.min(index + 1, P.frames.length - 1));
+}
+const act = {
+  save: () => { if (clicks.length === P.joints.length) record('labelled'); },
+  undo: () => { clicks.pop(); draw(); },
+  hidden: () => { if (clicks.length < P.joints.length) { clicks.push(null); draw(); } },
+  skip: () => record('skipped'),
+  prev: () => load(index - 1),
+  reset: () => { fit(); draw(); },
+};
+for (const id in act) $(id).addEventListener('click', act[id]);
+$('download').addEventListener('click', () => {
+  const name = (store.name || 'unnamed').replace(/[^A-Za-z0-9_-]+/g, '-');
+  const body = JSON.stringify({version: P.version, pack: P.pack, part: P.part, labeller: store.name, results: store.results}, null, 1);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], {type: 'application/json'}));
+  a.download = `labels-part-${P.part}-${name}.json`; document.body.appendChild(a); a.click(); a.remove();
+});
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'enter') act.save(); else if (k === 'u' || k === 'backspace') act.undo();
+  else if (k === 'h' || k === 'o') act.hidden(); else if (k === 's') act.skip();
+  else if (k === 'b') act.prev(); else if (k === 'z') act.reset(); else return;
+  e.preventDefault();
+});
+view.addEventListener('contextmenu', e => e.preventDefault());
+view.addEventListener('mousedown', e => {
+  if (e.button === 2 || e.shiftKey) { drag = [e.clientX, e.clientY, ox, oy]; return; }
+  if (e.button !== 0 || clicks.length >= P.joints.length) return;
+  const r = view.getBoundingClientRect(), [x, y] = toImage(e.clientX - r.left, e.clientY - r.top), f = frame();
+  if (x < 0 || y < 0 || x > f.width || y > f.height) return;
+  clicks.push([x, y]); draw();
+});
+window.addEventListener('mousemove', e => { if (drag) { ox = drag[2] + e.clientX - drag[0]; oy = drag[3] + e.clientY - drag[1]; draw(); } });
+window.addEventListener('mouseup', () => { drag = null; });
+view.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = view.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, [ix, iy] = toImage(x, y);
+  zoom *= e.deltaY < 0 ? 1.25 : 0.8; ox = x - ix * zoom; oy = y - iy * zoom; draw();
+}, {passive: false});
+const ro = new ResizeObserver(() => { fit(); draw(); }); ro.observe(stage);
+load(index);
+}
+</script>
+</body>
+</html>
