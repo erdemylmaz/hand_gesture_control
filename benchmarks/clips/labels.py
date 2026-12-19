@@ -1,17 +1,20 @@
 """The sidecar label file of a clip: one JSON object per line.
 
-    {"type": "header", "protocol": "clips-v1", "clip_id": ..., "condition": ..., ...}
+    {"type": "header", "protocol": "clips-v2", "clip_id": ..., "condition": ..., ...}
     {"type": "frame", "i": 0, "t": 81234.512345, "seq": 1}      one per video frame
     {"type": "segment", "index": 0, "kind": "rest", "target": ..., "repeat": 1,
      "cue_frame": 0, "start_frame": 45, "end_frame": 195, "span_end_frame": 210}
-    {"type": "void", "from_frame": 210, "to_frame": 260, "reason": "redo"}
+    {"type": "void", "from_frame": 210, "to_frame": 230, "reason": "review"}
     {"type": "footer", "frames": 9000, ...}
 
 `t` is the capture time in seconds on `time.perf_counter`, as `CameraStream` stamped the
 frame; the app passes the same value (in whole ms) to the detector. Frame indices count
 decoded video frames from 0. A segment covers frames [cue_frame, span_end_frame); its
 prompt was on screen from cue_frame, GO was at start_frame, the hold ended at end_frame.
-Frames outside every segment (voided attempts) are replayed through the app but not scored.
+Frames outside every segment (review screens, and retried, skipped or paused attempts, each
+a void line with its reason) are replayed through the app but not scored. Segment indices
+are positions in the script; a skipped segment leaves a gap. Both clips-v1 and clips-v2
+files are read: the format is the same.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from benchmarks.clips.protocol import KINDS, PROTOCOL_VERSION
+from benchmarks.clips.protocol import KINDS, SUPPORTED_PROTOCOLS
 
 
 class ClipFormatError(ValueError):
@@ -123,8 +126,10 @@ def read_labels(path: str | Path) -> Clip:
                 raise ClipFormatError(f"{path}:{number}: unknown record type {kind!r}")
     if header is None:
         raise ClipFormatError(f"{path}: no header")
-    if header.get("protocol") != PROTOCOL_VERSION:
-        raise ClipFormatError(f"{path}: protocol {header.get('protocol')!r}, expected {PROTOCOL_VERSION!r}")
+    if header.get("protocol") not in SUPPORTED_PROTOCOLS:
+        raise ClipFormatError(
+            f"{path}: protocol {header.get('protocol')!r}, expected one of {', '.join(SUPPORTED_PROTOCOLS)}"
+        )
     for key in ("clip_id", "condition", "video", "mirrored"):
         if key not in header:
             raise ClipFormatError(f"{path}: header has no {key!r}")

@@ -109,3 +109,8 @@ def test_the_writer_rejects_a_frame_of_another_size(tmp_path):
     finally:
         writer.release()
 
+
+
+def test_clips_v1_files_are_still_read(tmp_path):
+    clip = read_labels(write(tmp_path / "c1.jsonl", header={**HEADER, "protocol": "clips-v1"}))
+    assert clip.header["protocol"] == "clips-v1"

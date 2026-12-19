@@ -8,15 +8,16 @@ and saves the raw frames as H.264 plus a JSONL label file (see `labels`) into
 records/clips/. Frames are stored exactly as `CameraStream(mirror=True)` hands them to
 the live app's detector, so every model sees the same orientation as in the app.
 
-Keys: p or space pauses (the current segment restarts on resume); r redoes the current
-segment, or the previous one while the next is still counting down; q or Esc twice
+Each segment is followed by a short review screen: r retries it, b goes back and redoes the
+previous one too, s skips it (it is left out of the labels), space continues at once, and
+it continues by itself after REVIEW_SECONDS. During a segment r restarts it, b goes back,
+s skips it, and p or space pauses (the segment restarts on resume). q or Esc twice
 discards the whole take. Clips show faces: they stay in records/, which git ignores.
 """
 
 from __future__ import annotations
 
 import argparse
-import math
 import os
 import re
 import shutil
@@ -24,7 +25,6 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from enum import Enum, auto
 from pathlib import Path
 from typing import Protocol
 
@@ -33,13 +33,16 @@ import numpy as np
 
 from benchmarks.clips.labels import ClipFormatError, Segment, write_labels
 from benchmarks.clips.protocol import (
+    DISTRACTOR,
     PROTOCOL_VERSION,
-    SWIPE,
+    REVIEW_SECONDS,
     TIMINGS,
+    TYPING_DISTRACTOR,
     PlannedSegment,
     build_script,
     script_seconds,
 )
+from benchmarks.clips.screen import Phase, View, render
 from benchmarks.clips.video import CODEC_DESCRIPTION, EXTENSION, ClipWriter, count_frames
 from src.camera.stream import CameraError, CameraStream, Frame
 
@@ -55,6 +58,7 @@ DISK_CHECK_SECONDS = 10.0
 MAX_FRAME_GAP_S = 0.5
 FIRST_FRAME_TIMEOUT_S = 5.0
 STALE_PARTIAL_SECONDS = 600
+TYPING_REVIEW_LOCK_S = 1.0  # Keys typed in the last moment of the typing distractor must not act.
 KEY_NONE = 255
 KEY_ESC = 27
 KEY_CLOSED = -2  # The window was closed with its button.
@@ -69,28 +73,6 @@ class DiskSpaceError(OSError):
     """Too little free disk space to start or to go on recording."""
 
 
-class Phase(Enum):
-    CUE = auto()
-    ACTIVE = auto()
-    RELEASE = auto()
-    PAUSED = auto()
-    CONFIRM_ABORT = auto()
-    DONE = auto()
-
-
-@dataclass(frozen=True)
-class View:
-    """What the prompt panel shows for one frame."""
-
-    phase: Phase
-    segment: PlannedSegment | None
-    number: int  # 1-based position of the segment in the script.
-    total: int
-    phase_left_s: float
-    progress: float  # Fraction of the active phase done.
-    redo_title: str | None  # What r would redo.
-
-
 @dataclass(frozen=True)
 class _Attempt:
     start_t: float
@@ -99,25 +81,36 @@ class _Attempt:
     end_frame: int | None = None
 
 
+@dataclass(frozen=True)
+class _Review:
+    start_t: float | None = None  # None until the first frame of the (resumed) review.
+    first_frame: int | None = None
+
+
 class TakeController:
     """Decides, frame by frame, which segment is running and which frames are kept.
 
     Pure logic: it sees only capture timestamps and keys, so tests drive it directly.
     Segments advance on capture time, which keeps the label frame indices consistent
-    with the timestamps whatever the camera's real frame rate.
+    with the timestamps whatever the camera's real frame rate. After each segment a review
+    screen runs for `review_s`; its frames are kept but belong to no segment (void "review").
+    Every kept frame ends up in exactly one segment or one void.
     """
 
-    def __init__(self, script: Sequence[PlannedSegment]) -> None:
+    def __init__(self, script: Sequence[PlannedSegment], review_s: float = REVIEW_SECONDS) -> None:
         if not script:
             raise ValueError("the script is empty")
         self.script = list(script)
+        self.review_s = review_s
         self.segments: list[Segment] = []
         self.voids: list[dict[str, object]] = []
+        self.skipped: set[int] = set()  # Script indices skipped; never in the labels.
         self.done = False
         self.aborted = False
         self.written = 0  # Frames kept so far; the next kept frame gets this index.
         self._current = 0
         self._attempt: _Attempt | None = None
+        self._review: _Review | None = None
         self._paused = False
         self._confirm_abort = False
         self._last_t: float | None = None
@@ -127,25 +120,32 @@ class TakeController:
         if self.done or self.aborted or self._paused or self._confirm_abort:
             return False
         index = self.written
+        if self._review is not None:
+            if self._review.start_t is None:
+                self._review = _Review(t, index)
+            elif t - self._review.start_t >= self.review_s:
+                self._end_review(index)
+                if self.done:
+                    return False
+            if self._review is not None:
+                return self._keep(t)
         if self._attempt is not None and self._last_t is not None and t - self._last_t > MAX_FRAME_GAP_S:
             self._void_attempt("camera_gap")
         if self._attempt is None:
             self._attempt = _Attempt(t, index)
         timing = self.script[self._current].timing
-        if t - self._attempt.start_t >= timing.total:
-            self._complete(index)
-            if self.done:
-                return False
-            self._attempt = _Attempt(t, index)
-            timing = self.script[self._current].timing
         elapsed = t - self._attempt.start_t
+        if elapsed >= timing.total:
+            self._complete(index)
+            self._review = _Review(t, index)
+            return self._keep(t)
         if elapsed >= timing.cue and self._attempt.start_frame is None:
             self._attempt = replace(self._attempt, start_frame=index)
         if elapsed >= timing.cue + timing.active and self._attempt.end_frame is None:
             self._attempt = replace(self._attempt, end_frame=index)
-        self.written += 1
-        self._last_t = t
-        return True
+        return self._keep(t)
+
+    # Keys.
 
     def toggle_pause(self) -> None:
         if self.done or self.aborted:
@@ -156,20 +156,36 @@ class TakeController:
         if self._paused:
             self._paused = False
             return
-        self._void_attempt("pause")
+        self._interrupt("pause")
         self._paused = True
 
     def redo(self) -> None:
-        if self.done or self.aborted or self._paused or self._confirm_abort:
+        """r: run the current segment again (also from its review screen)."""
+        if self._can_navigate():
+            self._restart_at(self._current, "redo")
+
+    def back(self) -> None:
+        """b: go back to the previous segment and run it and this one again."""
+        if self._can_navigate():
+            self._restart_at(max(self._current - 1, 0), "back")
+
+    def skip(self) -> None:
+        """s: drop the current segment (finished or not) from the labels and go on."""
+        if not self._can_navigate():
             return
-        if self._in_cue() and self.segments:
-            # A mistake is noticed after the segment ends, so r in the next cue means that one.
-            previous = self.segments.pop()
-            self._attempt = None
-            self._void(previous.cue_frame, self.written, "redo")
-            self._current = previous.index
+        if self._review is not None:
+            finished = self.segments.pop()
+            self._void(finished.cue_frame, self.written, "skip")
+            self._review = None
         else:
-            self._void_attempt("redo")
+            self._void_attempt("skip")
+        self.skipped.add(self._current)
+        self._advance()
+
+    def proceed(self) -> None:
+        """space on the review screen: keep the segment and start the next one now."""
+        if self._can_navigate() and self._review is not None:
+            self._end_review(self.written)
 
     def request_abort(self) -> None:
         """First call asks for confirmation (and stops the segment); the second aborts."""
@@ -178,7 +194,7 @@ class TakeController:
         if self._confirm_abort:
             self.aborted = True
             return
-        self._void_attempt("abort_prompt")
+        self._interrupt("abort_prompt")
         self._confirm_abort = True
 
     def cancel_abort(self) -> None:
@@ -188,33 +204,74 @@ class TakeController:
     def confirming_abort(self) -> bool:
         return self._confirm_abort
 
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    @property
+    def reviewing(self) -> bool:
+        return self._review is not None
+
+    @property
+    def keys_locked(self) -> bool:
+        """During the typing distractor (and the first second of its review) keys but Esc are ignored."""
+        if self.done or self._paused or self._confirm_abort or self._last_t is None:
+            return False
+        segment = self.script[self._current]
+        if (segment.kind, segment.target) != (DISTRACTOR, TYPING_DISTRACTOR):
+            return False
+        if self._review is not None:
+            start = self._review.start_t
+            return start is not None and self._last_t - start < TYPING_REVIEW_LOCK_S
+        if self._attempt is None:
+            return False
+        return self._last_t - self._attempt.start_t >= segment.timing.cue
+
     def view(self, t: float) -> View:
         total = len(self.script)
         if self.done:
-            return View(Phase.DONE, None, total, total, 0.0, 1.0, None)
+            return View(Phase.DONE, None, total, total, 0.0, 1.0)
         segment = self.script[self._current]
         timing = segment.timing
-        redo = self.segments[-1] if self._in_cue() and self.segments else None
-        redo_title = self.script[redo.index].title if redo is not None else segment.title
-        base = View(Phase.CUE, segment, self._current + 1, total, timing.cue, 0.0, redo_title)
+        upcoming = self.script[self._current + 1] if self._current + 1 < total else None
+        base = View(
+            Phase.CUE,
+            segment,
+            self._current + 1,
+            total,
+            timing.cue,
+            0.0,
+            upcoming,
+            self._review is not None,
+            self.keys_locked,
+        )
         if self._confirm_abort:
             return replace(base, phase=Phase.CONFIRM_ABORT)
         if self._paused:
             return replace(base, phase=Phase.PAUSED)
+        if self._review is not None:
+            elapsed = 0.0 if self._review.start_t is None else t - self._review.start_t
+            return replace(
+                base, phase=Phase.REVIEW, phase_left_s=max(self.review_s - elapsed, 0.0), progress=elapsed / self.review_s
+            )
         if self._attempt is None:
             return base
         elapsed = t - self._attempt.start_t
         if elapsed < timing.cue:
-            return replace(base, phase_left_s=timing.cue - elapsed)
+            return replace(base, phase_left_s=timing.cue - elapsed, progress=elapsed / timing.cue)
         if elapsed < timing.cue + timing.active:
             done = (elapsed - timing.cue) / timing.active
             return replace(base, phase=Phase.ACTIVE, phase_left_s=timing.cue + timing.active - elapsed, progress=done)
-        return replace(base, phase=Phase.RELEASE, phase_left_s=max(timing.total - elapsed, 0.0), progress=1.0)
+        released = (elapsed - timing.cue - timing.active) / timing.release if timing.release else 1.0
+        return replace(base, phase=Phase.RELEASE, phase_left_s=max(timing.total - elapsed, 0.0), progress=released)
 
-    def _in_cue(self) -> bool:
-        if self._attempt is None or self._last_t is None:
-            return True
-        return self._last_t - self._attempt.start_t < self.script[self._current].timing.cue
+    def _keep(self, t: float) -> bool:
+        self.written += 1
+        self._last_t = t
+        return True
+
+    def _can_navigate(self) -> bool:
+        return not (self.done or self.aborted or self._paused or self._confirm_abort)
 
     def _complete(self, index: int) -> None:
         attempt = self._attempt
@@ -225,8 +282,40 @@ class TakeController:
             Segment(self._current, planned.kind, planned.target, planned.repeat, attempt.cue_frame, start, end, index)
         )
         self._attempt = None
+
+    def _end_review(self, index: int) -> None:
+        if self._review.first_frame is not None:
+            self._void(self._review.first_frame, index, "review")
+        self._review = None
+        self._advance()
+
+    def _advance(self) -> None:
         self._current += 1
-        self.done = self._current == len(self.script)
+        self.done = self._current >= len(self.script)
+
+    def _restart_at(self, target: int, reason: str) -> None:
+        starts = [segment.cue_frame for segment in self.segments if segment.index >= target]
+        if self._attempt is not None:
+            starts.append(self._attempt.cue_frame)
+        if self._review is not None and self._review.first_frame is not None:
+            starts.append(self._review.first_frame)
+        self.segments = [segment for segment in self.segments if segment.index < target]
+        self.skipped = {index for index in self.skipped if index < target}
+        if starts:
+            self._void(min(starts), self.written, reason)
+        self._attempt = None
+        self._review = None
+        self._current = target
+
+    def _interrupt(self, reason: str) -> None:
+        """Pause or the abort prompt: a running attempt is voided; a review keeps its segment
+        and starts again afterwards."""
+        if self._review is not None:
+            if self._review.first_frame is not None:
+                self._void(self._review.first_frame, self.written, "review")
+            self._review = _Review()
+        else:
+            self._void_attempt(reason)
 
     def _void_attempt(self, reason: str) -> None:
         if self._attempt is not None:
@@ -234,6 +323,8 @@ class TakeController:
         self._attempt = None
 
     def _void(self, start: int, stop: int, reason: str) -> None:
+        # Voids never overlap: a wider void replaces the ones it covers (a review's, on back).
+        self.voids = [void for void in self.voids if int(void["from_frame"]) < start]
         if stop > start:
             self.voids.append({"from_frame": start, "to_frame": stop, "reason": reason})
 
@@ -267,7 +358,7 @@ def window_visible(title: str) -> bool:
 
 
 class PromptWindow:
-    def __init__(self, title: str = "Clip recorder (p pause, r redo, q abort)") -> None:
+    def __init__(self, title: str = "Clip recorder - r retry, b back, s skip, space continue, p pause, q quit") -> None:
         self._title = title
         self._shown = False
 
@@ -301,6 +392,7 @@ class TakeResult:
     camera_dropped: int
     voided_frames: int
     segments: int
+    skipped: int = 0
 
 
 class Recorder:
@@ -392,7 +484,9 @@ class Recorder:
         if decoded != len(timestamps):
             raise ClipFormatError(f"the video decodes to {decoded} frames, but {len(timestamps)} were written")
         duration = timestamps[-1] - timestamps[0] if len(timestamps) > 1 else 0.0
-        voided = len(timestamps) - sum(s.span_end_frame - s.cue_frame for s in controller.segments)
+        in_segments = sum(s.span_end_frame - s.cue_frame for s in controller.segments)
+        review = sum(int(v["to_frame"]) - int(v["from_frame"]) for v in controller.voids if v["reason"] == "review")
+        voided = len(timestamps) - in_segments - review
         video_bytes = self._partial_video.stat().st_size
         header = {**self.header, "width": width, "height": height, "video": self.video_path.name}
         footer = {
@@ -402,6 +496,8 @@ class Recorder:
             "camera_dropped_frames": self.camera.dropped_frames,
             "seq_gaps": sum(b - a - 1 for a, b in zip(seqs, seqs[1:])),
             "segments": len(controller.segments),
+            "skipped_segments": sorted(controller.skipped),
+            "review_frames": review,
             "voided_frames": voided,
             "video_bytes": video_bytes,
             "completed": True,
@@ -420,6 +516,7 @@ class Recorder:
             self.camera.dropped_frames,
             voided,
             len(controller.segments),
+            len(controller.skipped),
         )
 
     def _first_frame(self) -> Frame:
@@ -437,97 +534,27 @@ class Recorder:
         if key == KEY_CLOSED:
             controller.request_abort()
             controller.request_abort()
-        elif key in (ord("q"), KEY_ESC):
-            controller.request_abort()
-        elif key == KEY_NONE:
             return
+        if key == KEY_NONE or (controller.keys_locked and key != KEY_ESC):
+            return
+        char = chr(key).lower() if 0 < key < 128 else ""  # Caps Lock must not disable the keys.
+        if key == KEY_ESC or char == "q":
+            controller.request_abort()
         elif controller.confirming_abort:
             controller.cancel_abort()
-        elif key in (ord("p"), ord(" ")):
+        elif controller.paused:
+            if char in ("p", " "):
+                controller.toggle_pause()
+        elif controller.reviewing and char == " ":
+            controller.proceed()
+        elif char in ("p", " "):
             controller.toggle_pause()
-        elif key == ord("r"):
+        elif char == "r":
             controller.redo()
-
-
-PANEL_HEIGHT = 230
-PHASE_COLORS = {  # BGR
-    Phase.CUE: (0, 190, 255),
-    Phase.ACTIVE: (60, 200, 60),
-    Phase.RELEASE: (150, 150, 150),
-    Phase.PAUSED: (230, 160, 60),
-    Phase.CONFIRM_ABORT: (60, 60, 230),
-    Phase.DONE: (200, 200, 200),
-}
-ARROWS = {"LEFT": (-1, 0), "RIGHT": (1, 0), "UP": (0, -1), "DOWN": (0, 1)}
-
-
-def render(image: np.ndarray, view: View, info: str = "") -> np.ndarray:
-    """The preview with a status border and the prompt panel below it, on a new canvas."""
-    height, width = image.shape[:2]
-    canvas = np.zeros((height + PANEL_HEIGHT, width, 3), np.uint8)
-    canvas[:height] = image
-    color = PHASE_COLORS[view.phase]
-    cv2.rectangle(canvas, (0, 0), (width - 1, height - 1), color, 6)
-    panel_top = height
-    _text(canvas, f"{view.number}/{view.total}   {info}", (12, panel_top + 22), 0.5, (180, 180, 180), 1)
-    segment = view.segment
-    if view.phase is Phase.DONE:
-        _text(canvas, "DONE - saving", (12, panel_top + 80), 1.4, color, 3)
-        return canvas
-    if view.phase is Phase.CONFIRM_ABORT:
-        _text(canvas, "DISCARD THIS TAKE?", (12, panel_top + 75), 1.2, color, 3)
-        _wrapped(canvas, "q or Esc again: discard everything. Any other key: go on (this segment restarts).", panel_top + 110, width, color)
-        return canvas
-    if view.phase is Phase.PAUSED:
-        _text(canvas, "PAUSED", (12, panel_top + 75), 1.4, color, 3)
-        _wrapped(canvas, f"p or space to continue. Next: {segment.title} (it starts over).", panel_top + 110, width, color)
-        return canvas
-
-    title = {Phase.CUE: f"NEXT: {segment.title}", Phase.ACTIVE: segment.title, Phase.RELEASE: "RELAX"}[view.phase]
-    _text(canvas, title, (12, panel_top + 70), _fit_scale(title, width - 110, 1.3, 3), color, 3)
-    instruction = "Lower your hand." if view.phase is Phase.RELEASE else segment.instruction
-    if view.phase is Phase.CUE:
-        instruction = f"Hand down until GO. {instruction}"
-        _text(canvas, str(max(math.ceil(view.phase_left_s), 1)), (width - 70, panel_top + 75), 2.0, color, 4)
-    bottom = _wrapped(canvas, instruction, panel_top + 105, width - 20, (235, 235, 235))
-    if segment.kind == SWIPE and view.phase is not Phase.RELEASE:
-        dx, dy = ARROWS[segment.target]
-        center = (width // 2, height // 2)
-        tip = (center[0] + dx * width // 4, center[1] + dy * height // 4)
-        cv2.arrowedLine(canvas, center, tip, color, 8, tipLength=0.25)
-    bar_top = max(bottom + 8, panel_top + PANEL_HEIGHT - 60)
-    cv2.rectangle(canvas, (12, bar_top), (width - 12, bar_top + 18), (70, 70, 70), -1)
-    filled = int((width - 24) * min(max(view.progress, 0.0), 1.0))
-    if filled > 0:
-        cv2.rectangle(canvas, (12, bar_top), (12 + filled, bar_top + 18), color, -1)
-    _text(canvas, f"p pause    r redo {view.redo_title}    q abort", (12, panel_top + PANEL_HEIGHT - 14), 0.5, (180, 180, 180), 1)
-    return canvas
-
-
-def _text(canvas: np.ndarray, text: str, origin: tuple[int, int], scale: float, color: tuple[int, int, int], thickness: int) -> None:
-    cv2.putText(canvas, text, origin, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thickness, cv2.LINE_AA)
-
-
-def _fit_scale(text: str, max_width: int, scale: float, thickness: int) -> float:
-    while scale > 0.5 and cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)[0][0] > max_width:
-        scale -= 0.1
-    return scale
-
-
-def _wrapped(canvas: np.ndarray, text: str, top: int, width: int, color: tuple[int, int, int], scale: float = 0.6) -> int:
-    """Draw `text` word-wrapped to `width` pixels; return the y below the last line."""
-    lines: list[str] = []
-    for word in text.split():
-        candidate = f"{lines[-1]} {word}" if lines else word
-        if lines and cv2.getTextSize(candidate, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)[0][0] <= width - 24:
-            lines[-1] = candidate
-        else:
-            lines.append(word)
-    y = top
-    for line in lines:
-        _text(canvas, line, (12, y), scale, color, 1)
-        y += 24
-    return y
+        elif char == "b":
+            controller.back()
+        elif char == "s":
+            controller.skip()
 
 
 def clean_stale_partials(out_dir: Path, now: float | None = None) -> list[Path]:
@@ -568,6 +595,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
     script = build_script(args.seed, pose_reps=args.pose_reps, swipe_reps=args.swipe_reps)
     planned = script_seconds(script)
+    with_review = script_seconds(script, REVIEW_SECONDS)
     if args.list_cameras:
         from src.camera.devices import describe, list_cameras
 
@@ -575,8 +603,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.dry_run:
         for number, segment in enumerate(script, 1):
-            print(f"{number:3d}  {segment.timing.total:4.1f} s  {segment.kind:10s} {segment.title}")
-        print(f"{len(script)} segments, {planned / 60:.1f} min without pauses")
+            timing = segment.timing
+            print(
+                f"{number:3d}  {timing.cue:.1f}+{timing.active:.1f}+{timing.release:.1f} s  "
+                f"{segment.kind:10s} {segment.title}  /  {segment.prompt.title_tr}"
+            )
+        print(
+            f"{len(script)} segments: {planned / 60:.1f} min of prompts, "
+            f"{with_review / 60:.1f} min with the {REVIEW_SECONDS:.1f} s review screens (without pauses)"
+        )
         return 0
 
     from src.camera.devices import resolve_camera
@@ -612,11 +647,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             "pose_reps": args.pose_reps,
             "swipe_reps": args.swipe_reps,
             "planned_seconds": round(planned, 1),
+            "planned_seconds_with_review": round(with_review, 1),
         },
         "timings": {kind: [t.cue, t.active, t.release] for kind, t in TIMINGS.items()},
+        "review_s": REVIEW_SECONDS,
         "tool": "benchmarks.clips.record",
     }
-    print(f"{len(script)} segments, about {planned / 60:.1f} min. The window has the prompts; keys p, r, q.")
+    print(
+        f"{len(script)} segments, about {with_review / 60:.1f} min. The window has the prompts; "
+        "after each segment: r retry, b back, s skip, space continue; p pause, q quit."
+    )
     camera = CameraStream(camera_index, width=CAMERA_SIZE[0], height=CAMERA_SIZE[1], mirror=True)
     recorder = Recorder(camera, PromptWindow(), args.out, clip_id, header, script)
     try:
@@ -636,7 +676,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         f"{result.frames} frames in {result.duration_s:.0f} s "
         f"({(result.frames - 1) / result.duration_s if result.duration_s else 0:.1f} fps), "
-        f"{result.segments} segments, {result.voided_frames} frames voided, "
+        f"{result.segments} segments, {result.skipped} skipped, {result.voided_frames} frames voided, "
         f"{result.camera_dropped} frames dropped by the camera buffer"
     )
     if minutes > 0 and result.video_bytes / 1e6 / minutes > BUDGET_MB_PER_MIN:

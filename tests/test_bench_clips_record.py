@@ -1,7 +1,8 @@
-"""The prompted recorder: segment timing, redo, pause, abort and the files it leaves.
+"""The prompted recorder: segment timing, review screen, retry, back, skip, pause, abort.
 
 Frames are 0.125 s apart (exact in floating point). With the protocol timings a rest
-segment is 1.5 + 5.0 + 0.5 s = 56 frames and a pose segment 1.5 + 3.0 + 1.0 s = 44.
+segment is 4 + 6 + 1 s = 88 frames, a pose segment 4 + 2 + 1 s = 56, and the review
+screen after each segment 2.5 s = 20 frames.
 """
 
 import itertools
@@ -11,15 +12,17 @@ import time
 import numpy as np
 import pytest
 
-from benchmarks.clips import record
+from benchmarks.clips import record, screen
 from benchmarks.clips.labels import Segment, read_labels
-from benchmarks.clips.protocol import POSE, REST, PlannedSegment
+from benchmarks.clips.metrics import ScoreConfig, Track, score_clip
+from benchmarks.clips.protocol import DISTRACTOR, POSE, REST, SWIPE, PlannedSegment, build_script
 from benchmarks.clips.video import iter_frames
 from src.camera.stream import CameraError, Frame
 
 DT = 0.125
 T0 = 50.0
 SCRIPT = [PlannedSegment(REST, "hands_out_of_view", 1), PlannedSegment(POSE, "PINCH", 1)]
+THREE = [*SCRIPT, PlannedSegment(SWIPE, "LEFT", 1)]  # Swipe: 4 + 2.5 + 1 s = 60 frames.
 GB = 1024**3
 
 
@@ -34,32 +37,90 @@ def feed(controller, frames, start=0, keys=None):
     return kept
 
 
-def test_segments_advance_on_capture_time():
+def covered(controller):
+    """Every kept frame lies in exactly one segment or void."""
+    ranges = [(s.cue_frame, s.span_end_frame) for s in controller.segments]
+    ranges += [(v["from_frame"], v["to_frame"]) for v in controller.voids]
+    frames = sorted(f for start, stop in ranges for f in range(start, stop))
+    return frames == list(range(controller.written))
+
+
+def test_segments_advance_on_capture_time_with_a_review_after_each():
     controller = record.TakeController(SCRIPT)
-    kept = feed(controller, 120)
+    kept = feed(controller, 220)
     assert controller.done
-    assert kept == list(range(100))  # Frame 100 would start a third segment: not kept.
+    assert kept == list(range(184))  # 88 + 20 + 56 + 20; frame 184 ends the take: not kept.
     assert controller.segments == [
-        Segment(0, REST, "hands_out_of_view", 1, 0, 12, 52, 56),
-        Segment(1, POSE, "PINCH", 1, 56, 68, 92, 100),
+        Segment(0, REST, "hands_out_of_view", 1, 0, 32, 80, 88),
+        Segment(1, POSE, "PINCH", 1, 108, 140, 156, 164),
     ]
-    assert controller.voids == []
+    assert controller.voids == [
+        {"from_frame": 88, "to_frame": 108, "reason": "review"},
+        {"from_frame": 164, "to_frame": 184, "reason": "review"},
+    ]
+    assert covered(controller)
+
+
+def test_space_on_the_review_screen_continues_at_once():
+    controller = record.TakeController(SCRIPT)
+    feed(controller, 200, keys={90: ["proceed"]})
+    assert controller.segments[1].cue_frame == 90
+    assert controller.voids[0] == {"from_frame": 88, "to_frame": 90, "reason": "review"}
+
+
+def test_retry_on_the_review_screen_redoes_that_segment():
+    controller = record.TakeController(SCRIPT)
+    feed(controller, 300, keys={95: ["redo"]})
+    assert controller.voids[0] == {"from_frame": 0, "to_frame": 95, "reason": "redo"}
+    assert controller.segments[0] == Segment(0, REST, "hands_out_of_view", 1, 95, 127, 175, 183)
+    assert controller.segments[1].index == 1 and covered(controller)
 
 
 def test_redo_in_the_active_phase_restarts_the_segment():
     controller = record.TakeController(SCRIPT)
-    feed(controller, 130, keys={20: ["redo"]})
-    assert controller.voids == [{"from_frame": 0, "to_frame": 20, "reason": "redo"}]
-    assert controller.segments[0] == Segment(0, REST, "hands_out_of_view", 1, 20, 32, 72, 76)
-    assert controller.segments[1].cue_frame == 76
+    feed(controller, 300, keys={40: ["redo"]})
+    assert controller.voids[0] == {"from_frame": 0, "to_frame": 40, "reason": "redo"}
+    assert controller.segments[0].cue_frame == 40
 
 
-def test_redo_during_the_next_countdown_redoes_the_finished_segment():
+def test_back_on_the_review_screen_redoes_the_previous_segment_too():
     controller = record.TakeController(SCRIPT)
-    feed(controller, 200, keys={60: ["redo"]})  # Frame 60 is in the PINCH cue.
-    assert controller.voids == [{"from_frame": 0, "to_frame": 60, "reason": "redo"}]
-    assert [segment.cue_frame for segment in controller.segments] == [60, 116]
-    assert controller.segments[0].kind == REST
+    feed(controller, 400, keys={170: ["back"]})  # Frame 170: review of PINCH.
+    # One void from REST's cue to the key; REST's earlier review void is folded into it.
+    assert controller.voids[0] == {"from_frame": 0, "to_frame": 170, "reason": "back"}
+    assert [(s.index, s.cue_frame) for s in controller.segments] == [(0, 170), (1, 278)]
+    assert controller.done and covered(controller)
+
+
+def test_back_on_the_first_segment_retries_it():
+    controller = record.TakeController(SCRIPT)
+    feed(controller, 300, keys={10: ["back"]})
+    assert controller.voids[0] == {"from_frame": 0, "to_frame": 10, "reason": "back"}
+    assert controller.segments[0].cue_frame == 10
+
+
+def test_skip_on_the_review_screen_leaves_the_segment_out():
+    controller = record.TakeController(THREE)
+    feed(controller, 400, keys={170: ["skip"]})  # Review of PINCH.
+    assert [segment.index for segment in controller.segments] == [0, 2]
+    assert controller.skipped == {1}
+    assert {"from_frame": 108, "to_frame": 170, "reason": "skip"} in controller.voids
+    assert controller.segments[1].cue_frame == 170 and covered(controller)
+
+
+def test_skip_during_a_segment_goes_straight_to_the_next_cue():
+    controller = record.TakeController(THREE)
+    feed(controller, 400, keys={115: ["skip"]})  # PINCH cue.
+    assert [segment.index for segment in controller.segments] == [0, 2]
+    assert controller.segments[1].cue_frame == 115
+
+
+def test_back_over_a_skipped_segment_brings_it_back():
+    controller = record.TakeController(THREE)
+    feed(controller, 600, keys={115: ["skip"], 120: ["back"]})
+    assert controller.skipped == set()
+    assert [segment.index for segment in controller.segments] == [0, 1, 2]
+    assert covered(controller)
 
 
 def test_pause_voids_the_attempt_keeps_nothing_and_restarts_on_resume():
@@ -69,9 +130,23 @@ def test_pause_voids_the_attempt_keeps_nothing_and_restarts_on_resume():
     assert controller.voids == [{"from_frame": 0, "to_frame": 20, "reason": "pause"}]
     controller.toggle_pause()
     kept = feed(controller, 120, start=40)  # The camera ran on while paused.
-    assert kept[0] == 40 and controller.written == 120
+    assert kept[0] == 40 and controller.written == 140
     # Index 20 is the first frame kept after the pause, captured at frame time 40.
-    assert controller.segments[0] == Segment(0, REST, "hands_out_of_view", 1, 20, 32, 72, 76)
+    assert controller.segments[0] == Segment(0, REST, "hands_out_of_view", 1, 20, 52, 100, 108)
+
+
+def test_pause_on_the_review_screen_keeps_the_segment_and_reviews_again():
+    controller = record.TakeController(SCRIPT)
+    feed(controller, 95)
+    controller.toggle_pause()
+    assert controller.view(T0 + 95 * DT).phase is screen.Phase.PAUSED
+    controller.toggle_pause()
+    feed(controller, 200, start=200)
+    assert controller.segments[0].span_end_frame == 88
+    assert controller.voids[0] == {"from_frame": 88, "to_frame": 95, "reason": "review"}
+    # The review runs its full time again from the first frame after the pause.
+    assert controller.voids[1] == {"from_frame": 95, "to_frame": 115, "reason": "review"}
+    assert controller.segments[1].cue_frame == 115 and covered(controller)
 
 
 def test_a_camera_stall_voids_the_attempt():
@@ -95,16 +170,31 @@ def test_abort_needs_a_second_press_and_can_be_cancelled():
     assert controller.aborted
 
 
-def test_view_reports_phase_progress_and_what_redo_would_redo():
+def test_view_reports_phase_progress_and_what_comes_next():
     controller = record.TakeController(SCRIPT)
-    feed(controller, 30)
-    view = controller.view(T0 + 29 * DT)
-    assert view.phase is record.Phase.ACTIVE
-    assert view.progress == pytest.approx((29 * DT - 1.5) / 5.0)
-    assert view.redo_title == "REST"
-    feed(controller, 30, start=30)  # Into the PINCH cue at frame 56.
-    view = controller.view(T0 + 59 * DT)
-    assert (view.phase, view.number, view.redo_title) == (record.Phase.CUE, 2, "REST")
+    feed(controller, 40)
+    view = controller.view(T0 + 39 * DT)
+    assert view.phase is screen.Phase.ACTIVE
+    assert view.progress == pytest.approx((39 * DT - 4.0) / 6.0)
+    assert view.upcoming == SCRIPT[1]
+    feed(controller, 60, start=40)  # Into the review at frame 88.
+    view = controller.view(T0 + 99 * DT)
+    assert (view.phase, view.number, view.upcoming) == (screen.Phase.REVIEW, 1, SCRIPT[1])
+    feed(controller, 20, start=100)
+    view = controller.view(T0 + 119 * DT)
+    assert (view.phase, view.segment, view.upcoming) == (screen.Phase.CUE, SCRIPT[1], None)
+
+
+def test_keys_are_locked_while_typing_but_not_in_its_cue():
+    controller = record.TakeController([PlannedSegment(DISTRACTOR, "type", 1), *SCRIPT])
+    feed(controller, 20)
+    assert not controller.keys_locked
+    feed(controller, 20, start=20)  # Active from frame 32.
+    assert controller.keys_locked
+    feed(controller, 40, start=40)  # Review from frame 80; locked for its first second.
+    assert controller.keys_locked
+    feed(controller, 12, start=80)
+    assert not controller.keys_locked
 
 
 class FakeCamera:
@@ -149,37 +239,61 @@ class FakeWindow:
         self.closed += 1
 
 
-def make_recorder(tmp_path, camera, window=None, free=lambda path: 10 * GB, clock=None):
-    header = {"protocol": "clips-v1", "clip_id": "take", "condition": "normal", "subject": "s1", "mirrored": True}
+def make_recorder(tmp_path, camera, window=None, free=lambda path: 10 * GB, clock=None, script=SCRIPT):
+    header = {"protocol": "clips-v2", "clip_id": "take", "condition": "normal", "subject": "s1", "mirrored": True}
     return record.Recorder(
         camera,
         window or FakeWindow(),
         tmp_path,
         "take",
         header,
-        SCRIPT,
+        script,
         free_bytes=free,
         clock=clock or time.monotonic,
     )
 
 
 def test_a_finished_take_leaves_a_video_and_labels_that_agree(tmp_path):
-    camera = FakeCamera(130)
+    camera = FakeCamera(200)
     window = FakeWindow()
     result = make_recorder(tmp_path, camera, window).run()
     assert sorted(path.name for path in tmp_path.iterdir()) == ["take.jsonl", "take.mp4"]
     clip = read_labels(result.labels)
-    assert clip.frame_count == result.frames == 100
-    assert [segment.span_end_frame for segment in clip.segments] == [56, 100]
+    assert clip.frame_count == result.frames == 184
+    assert [segment.span_end_frame for segment in clip.segments] == [88, 164]
     assert clip.header["width"] == 64 and clip.header["height"] == 48
     assert clip.footer["completed"] is True and clip.footer["seq_gaps"] == 0
+    assert clip.footer["review_frames"] == 40 and clip.footer["voided_frames"] == 0
+    assert clip.footer["skipped_segments"] == []
     assert clip.timestamps[:2] == (T0, T0 + DT)
     decoded = list(iter_frames(clip))
-    assert len(decoded) == 100
+    assert len(decoded) == 184
     # The clean camera frame is encoded, not the canvas with the prompt.
     assert abs(float(decoded[40].mean()) - 80) < 4
-    assert window.shown[0] == (48 + record.PANEL_HEIGHT, 64, 3)
+    assert window.shown[0] == (screen.canvas_size(64, 48)[1], screen.canvas_size(64, 48)[0], 3)
     assert camera.started == camera.stopped == 1 and window.closed == 1
+
+
+def test_keys_drive_the_take_and_a_skip_never_reaches_the_labels(tmp_path):
+    # Retry REST in its review (Caps Lock on), skip PINCH in its cue, continue after SWIPE.
+    keys = {95: ord("R"), 220: ord("s"), 285: ord(" ")}
+    result = make_recorder(tmp_path, FakeCamera(400), FakeWindow(keys), script=THREE).run()
+    clip = read_labels(result.labels)
+    assert [segment.index for segment in clip.segments] == [0, 2]
+    assert clip.footer["skipped_segments"] == [1] and result.skipped == 1
+    track = Track(clip.timestamps, [0] * clip.frame_count, ["UNKNOWN"] * clip.frame_count)
+    counts, outcomes = score_clip(clip.segments, track, {"mouse": [], "media": []}, ScoreConfig())
+    assert [outcome["index"] for outcome in outcomes] == [0, 2]
+    assert counts["actions"] == {"swipe:LEFT": {"event": "prev_track", "pass": "media", "segments": 1, "hits": 0, "extra": 0, "latencies_s": []}}
+
+
+def test_typing_does_not_pause_or_abort_the_take(tmp_path):
+    script = [PlannedSegment(DISTRACTOR, "type", 1), SCRIPT[1]]
+    keys = {frame: ord(char) for frame, char in zip(range(40, 70), "q q p r s b hello  world")}
+    result = make_recorder(tmp_path, FakeCamera(300), FakeWindow(keys), script=script).run()
+    clip = read_labels(result.labels)
+    assert [segment.index for segment in clip.segments] == [0, 1]
+    assert clip.footer["voided_frames"] == 0
 
 
 def test_an_aborted_take_leaves_no_files(tmp_path):
@@ -224,14 +338,29 @@ def test_never_overwrites_an_existing_clip(tmp_path):
         make_recorder(tmp_path, FakeCamera(130)).run()
 
 
-def test_render_leaves_the_frame_untouched():
+def test_render_leaves_the_frame_untouched_and_fits_every_screen():
     image = np.full((48, 64, 3), 77, np.uint8)
-    controller = record.TakeController([PlannedSegment("swipe", "LEFT", 1)])
+    controller = record.TakeController([PlannedSegment("swipe", "LEFT", 1), *SCRIPT])
     controller.accept(T0)
-    for when in (T0, T0 + 2.0, T0 + 5.0):  # Cue, active, release.
+    for when in (T0, T0 + 5.0, T0 + 7.0, T0 + 8.0):  # Cue, active, release, review.
+        controller.accept(when)
         canvas = record.render(image, controller.view(when), "info")
-        assert canvas.shape == (48 + record.PANEL_HEIGHT, 64, 3)
+        assert canvas.shape == (*reversed(screen.canvas_size(64, 48)), 3)
     assert (image == 77).all()
+
+
+def test_every_prompt_fits_the_panel_in_every_phase():
+    script = build_script(1)
+    for position, segment in enumerate(script):
+        upcoming = script[position + 1] if position + 1 < len(script) else None
+        for phase in screen.Phase:
+            for reviewing in (False, True):
+                view = screen.View(phase, segment, position + 1, len(script), 1.0, 0.5, upcoming, reviewing)
+                assert not screen.build_panel(view, screen.PANEL_HEIGHT).overflow, (phase, segment)
+
+
+def test_large_camera_frames_are_shown_scaled_down():
+    assert screen.canvas_size(1280, 720) == (853 + screen.PANEL_WIDTH, screen.PANEL_HEIGHT)
 
 
 def test_stale_partials_are_removed_but_recent_ones_kept(tmp_path):
@@ -246,7 +375,7 @@ def test_stale_partials_are_removed_but_recent_ones_kept(tmp_path):
 def test_dry_run_prints_the_script_without_a_camera(capsys):
     assert record.main(["--condition", "dim", "--dry-run", "--seed", "3"]) == 0
     out = capsys.readouterr().out
-    assert "48 segments" in out and "SWIPE" in out
+    assert "48 segments" in out and "SWIPE" in out and "KAYDIR" in out and "8.3 min" in out
 
 
 def test_condition_must_be_a_slug(capsys):

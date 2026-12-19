@@ -81,7 +81,10 @@ class Track:
 
 @dataclass(frozen=True)
 class ScoreConfig:
-    settle_s: float = 1.0  # Seconds after GO before pose and hand-found frames count.
+    # Seconds after GO before pose and hand-found frames count. clips-v2 poses are active
+    # 2.0 s: about 0.3 s to react to GO, 0.4 s to raise and form the hand, and the app's
+    # 3-of-5 vote (0.1 s at 30 fps) leave 1.2 s scored.
+    settle_s: float = 0.8
     hand_loss_timeout_s: float = 0.2  # The app's HAND_LOSS_TIMEOUT.
 
 

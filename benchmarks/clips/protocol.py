@@ -1,8 +1,9 @@
 """What a take asks of the person in front of the camera: segment kinds, timings and the script.
 
-A segment is cue (the prompt and a countdown, hand down), active (do it) and release (lower
-the hand). The three phases together are the segment's span; spans of completed segments
-never overlap, and every event the app fires inside a span belongs to that segment.
+A segment is cue (what comes next and how, with a countdown, hands down), active (do it)
+and release (lower the hand). The three phases together are the segment's span; spans of
+completed segments never overlap, and every event the app fires inside a span belongs to
+that segment. A short review screen follows each segment; its frames are in no span.
 """
 
 from __future__ import annotations
@@ -11,7 +12,10 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-PROTOCOL_VERSION = "clips-v1"
+PROTOCOL_VERSION = "clips-v2"
+# Label files the readers accept. v2 changed only timings, prompts and the review screen; the
+# label format is the same, and a v2 take may leave out skipped segments.
+SUPPORTED_PROTOCOLS = ("clips-v1", PROTOCOL_VERSION)
 
 POSE = "pose"
 SWIPE = "swipe"
@@ -37,32 +41,141 @@ POSE_TARGETS = (
 SWIPE_TARGETS = ("LEFT", "RIGHT", "UP", "DOWN")
 REST_TARGET = "hands_out_of_view"
 TWO_HANDS_TARGET = "both_open_palms"
+# The distractor that asks for typing: the recorder ignores keys (but Esc) while it runs.
+TYPING_DISTRACTOR = "type"
 
-POSE_INSTRUCTIONS = {
-    "POINTING": "Index finger up, the other fingers curled",
-    "PINCH": "Touch thumb tip and index fingertip",
-    "MIDDLE_PINCH": "Touch thumb tip and middle fingertip",
-    "FIST": "Close the hand into a fist",
-    "TWO_FINGER": "Index and middle finger up, the others curled",
-    "OPEN_PALM": "Open hand, palm to the camera, fingers apart",
-    "THUMBS_UP": "Thumb up, the other fingers curled",
-    "THREE_FINGER": "Index, middle and ring finger up; thumb and pinky curled",
+
+@dataclass(frozen=True)
+class Prompt:
+    """What the screen says, in English and Turkish. Turkish titles are written out in
+    capitals here: `str.upper` would turn i into I, not İ."""
+
+    title: str
+    title_tr: str
+    how: str
+    how_tr: str
+
+
+POSE_PROMPTS = {
+    "POINTING": Prompt(
+        "POINTING",
+        "İŞARET PARMAĞI",
+        "Index finger straight up, other fingers curled into the palm, palm facing the camera.",
+        "İşaret parmağın yukarı, diğer parmaklar avucuna kapalı, avuç içi kameraya dönük.",
+    ),
+    "PINCH": Prompt(
+        "PINCH",
+        "ÇİMDİK",
+        "Touch the tip of your thumb to the tip of your index finger. Other fingers relaxed, "
+        "palm facing the camera.",
+        "Başparmağının ucunu işaret parmağının ucuna değdir. Diğer parmaklar serbest, avuç içi "
+        "kameraya dönük.",
+    ),
+    "MIDDLE_PINCH": Prompt(
+        "MIDDLE PINCH",
+        "ORTA PARMAK ÇİMDİK",
+        "Touch the tip of your thumb to the tip of your middle finger. Index finger stays up, "
+        "palm facing the camera.",
+        "Başparmağının ucunu orta parmağının ucuna değdir. İşaret parmağın açık kalsın, avuç "
+        "içi kameraya dönük.",
+    ),
+    "FIST": Prompt(
+        "FIST",
+        "YUMRUK",
+        "Close all four fingers into the palm and fold the thumb over them.",
+        "Dört parmağını avucuna kapat, başparmağını da üstlerine katla.",
+    ),
+    "TWO_FINGER": Prompt(
+        "TWO FINGERS",
+        "İKİ PARMAK",
+        "Index and middle finger straight up, ring finger and pinky curled into the palm.",
+        "İşaret ve orta parmağın yukarı, yüzük ve serçe parmağın avucuna kapalı.",
+    ),
+    "OPEN_PALM": Prompt(
+        "OPEN PALM",
+        "AÇIK AVUÇ",
+        "All five fingers straight and spread, palm facing the camera.",
+        "Beş parmağın düz ve aralıklı, avuç içi kameraya dönük.",
+    ),
+    "THUMBS_UP": Prompt(
+        "THUMBS UP",
+        "BAŞPARMAK YUKARI",
+        "Thumb pointing straight up, the other four fingers curled into a fist.",
+        "Başparmağın dik yukarı, diğer dört parmağın yumruk gibi kapalı.",
+    ),
+    "THREE_FINGER": Prompt(
+        "THREE FINGERS",
+        "ÜÇ PARMAK",
+        "Index, middle and ring finger up; the pinky curled, held down by the thumb.",
+        "İşaret, orta ve yüzük parmağın yukarı; serçe parmağın kapalı, başparmağın onu tutsun.",
+    ),
 }
-DISTRACTOR_TITLES = {
-    "scratch_head": "SCRATCH YOUR HEAD",
-    "drink": "DRINK",
-    "type": "TYPE ON THE KEYBOARD",
-    "wave": "WAVE TO SOMEONE",
-    "touch_face": "RUB EYES / GLASSES",
-    "phone": "LOOK AT YOUR PHONE",
+_SWIPE_WORDS = {  # Title, where to, Turkish title, Turkish where to.
+    "LEFT": ("SWIPE LEFT", "to your left", "SOLA KAYDIR", "soluna doğru"),
+    "RIGHT": ("SWIPE RIGHT", "to your right", "SAĞA KAYDIR", "sağına doğru"),
+    "UP": ("SWIPE UP", "upwards", "YUKARI KAYDIR", "yukarı doğru"),
+    "DOWN": ("SWIPE DOWN", "downwards", "AŞAĞI KAYDIR", "aşağı doğru"),
 }
-DISTRACTOR_INSTRUCTIONS = {
-    "scratch_head": "Scratch your head",
-    "drink": "Drink from a cup or bottle (or pretend to)",
-    "type": "Type on the keyboard",
-    "wave": "Wave to someone beside the screen",
-    "touch_face": "Rub your eyes or adjust your glasses",
-    "phone": "Pick up your phone and look at it",
+SWIPE_PROMPTS = {
+    direction: Prompt(
+        title,
+        title_tr,
+        f"Open palm to the camera, hold it still about half a second, then one quick sweep "
+        f"{where}, then lower the hand.",
+        f"Avucunu kameraya aç, yarım saniye kadar sabit tut, sonra elini tek ve hızlı bir "
+        f"hareketle {where_tr} savur ve indir.",
+    )
+    for direction, (title, where, title_tr, where_tr) in _SWIPE_WORDS.items()
+}
+REST_PROMPT = Prompt(
+    "REST",
+    "DİNLENME",
+    "Hands down, out of the camera's view. Sit naturally and relax.",
+    "Ellerin aşağıda, kameranın görüş alanı dışında. Doğal otur ve rahatla.",
+)
+TWO_HANDS_PROMPT = Prompt(
+    "BOTH HANDS",
+    "İKİ EL",
+    "Raise both hands, open palms to the camera, fingers spread, and hold them still.",
+    "İki elini kaldır, avuç içleri kameraya dönük, parmaklar açık; sabit tut.",
+)
+DISTRACTOR_PROMPTS = {
+    "scratch_head": Prompt(
+        "SCRATCH YOUR HEAD",
+        "BAŞINI KAŞI",
+        "Scratch your head as you naturally would.",
+        "Başını doğal bir şekilde kaşı.",
+    ),
+    "drink": Prompt(
+        "DRINK",
+        "BİR ŞEY İÇ",
+        "Drink from a cup or bottle (or pretend to), as you naturally would.",
+        "Bardaktan ya da şişeden bir yudum iç (ya da içiyormuş gibi yap).",
+    ),
+    TYPING_DISTRACTOR: Prompt(
+        "TYPE ON THE KEYBOARD",
+        "KLAVYEDE YAZ",
+        "Type anything on the keyboard as you normally would. Keys are ignored now; Esc still works.",
+        "Klavyede her zamanki gibi bir şeyler yaz. Tuşlar şu an devre dışı; Esc çalışır.",
+    ),
+    "wave": Prompt(
+        "WAVE TO SOMEONE",
+        "BİRİNE EL SALLA",
+        "Wave to someone beside the screen, as you naturally would.",
+        "Ekranın yanındaki birine doğal şekilde el salla.",
+    ),
+    "touch_face": Prompt(
+        "RUB EYES / GLASSES",
+        "GÖZ OVUŞTUR / GÖZLÜK",
+        "Rub your eyes or adjust your glasses.",
+        "Gözlerini ovuştur ya da gözlüğünü düzelt.",
+    ),
+    "phone": Prompt(
+        "LOOK AT YOUR PHONE",
+        "TELEFONUNA BAK",
+        "Pick up your phone and look at it, as you naturally would.",
+        "Telefonunu eline al ve doğal şekilde ona bak.",
+    ),
 }
 
 
@@ -77,13 +190,18 @@ class Timing:
         return self.cue + self.active + self.release
 
 
+# A long cue (hands down, read what comes next) and a short active phase: a pose is formed
+# and held well within 2 s, and the app votes 3 of 5 frames.
 TIMINGS = {
-    POSE: Timing(cue=1.5, active=3.0, release=1.0),
-    SWIPE: Timing(cue=1.5, active=3.0, release=1.0),
-    REST: Timing(cue=1.5, active=5.0, release=0.5),
-    DISTRACTOR: Timing(cue=1.5, active=6.0, release=0.5),
-    TWO_HANDS: Timing(cue=1.5, active=4.0, release=1.0),
+    POSE: Timing(cue=4.0, active=2.0, release=1.0),
+    SWIPE: Timing(cue=4.0, active=2.5, release=1.0),
+    REST: Timing(cue=4.0, active=6.0, release=1.0),
+    DISTRACTOR: Timing(cue=4.0, active=5.0, release=1.0),
+    TWO_HANDS: Timing(cue=4.0, active=2.5, release=1.0),
 }
+# The review screen after each segment (retry, back, skip, continue). Its frames belong to
+# no segment; space ends it early.
+REVIEW_SECONDS = 2.5
 
 
 @dataclass(frozen=True)
@@ -97,31 +215,20 @@ class PlannedSegment:
         return TIMINGS[self.kind]
 
     @property
-    def title(self) -> str:
-        if self.kind == SWIPE:
-            return f"SWIPE {self.target}"
+    def prompt(self) -> Prompt:
         if self.kind == POSE:
-            return self.target.replace("_", " ")
+            return POSE_PROMPTS[self.target]
+        if self.kind == SWIPE:
+            return SWIPE_PROMPTS[self.target]
         if self.kind == DISTRACTOR:
-            return DISTRACTOR_TITLES[self.target]
+            return DISTRACTOR_PROMPTS[self.target]
         if self.kind == TWO_HANDS:
-            return "BOTH HANDS"
-        return "REST"
+            return TWO_HANDS_PROMPT
+        return REST_PROMPT
 
     @property
-    def instruction(self) -> str:
-        if self.kind == POSE:
-            return f"Raise your hand: {POSE_INSTRUCTIONS[self.target]}. Hold until the bar is full."
-        if self.kind == SWIPE:
-            return (
-                f"Raise an open palm, hold it still a moment, then swipe {self.target.lower()} "
-                "once."
-            )
-        if self.kind == DISTRACTOR:
-            return f"{DISTRACTOR_INSTRUCTIONS[self.target]}, as you naturally would."
-        if self.kind == TWO_HANDS:
-            return "Raise both hands, open palms to the camera, and hold them still."
-        return "Hands down, out of the camera's view. Sit naturally."
+    def title(self) -> str:
+        return self.prompt.title
 
 
 def build_script(
@@ -153,14 +260,15 @@ def build_script(
     tasks = _no_repeats(tasks)
 
     idle = [PlannedSegment(REST, REST_TARGET, index + 2) for index in range(rests - 1)]
-    idle += [PlannedSegment(DISTRACTOR, name, 1) for name in DISTRACTOR_INSTRUCTIONS]
+    idle += [PlannedSegment(DISTRACTOR, name, 1) for name in DISTRACTOR_PROMPTS]
     rng.shuffle(idle)
     both = [PlannedSegment(TWO_HANDS, TWO_HANDS_TARGET, index + 1) for index in range(two_hands)]
     return [PlannedSegment(REST, REST_TARGET, 1), *_spread(_spread(tasks, idle), both)]
 
 
-def script_seconds(script: Sequence[PlannedSegment]) -> float:
-    return sum(segment.timing.total for segment in script)
+def script_seconds(script: Sequence[PlannedSegment], review_s: float = 0.0) -> float:
+    """Planned length without pauses; pass `REVIEW_SECONDS` to count every review screen."""
+    return sum(segment.timing.total + review_s for segment in script)
 
 
 def _no_repeats(items: list[PlannedSegment]) -> list[PlannedSegment]:

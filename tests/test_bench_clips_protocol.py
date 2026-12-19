@@ -5,10 +5,12 @@ import pytest
 from benchmarks.clips.metrics import ACTIVATIONS, INTENDED
 from benchmarks.clips.protocol import (
     DISTRACTOR,
-    DISTRACTOR_INSTRUCTIONS,
-    DISTRACTOR_TITLES,
+    DISTRACTOR_PROMPTS,
     POSE,
-    POSE_INSTRUCTIONS,
+    POSE_PROMPTS,
+    REVIEW_SECONDS,
+    SUPPORTED_PROTOCOLS,
+    SWIPE_PROMPTS,
     POSE_TARGETS,
     REST,
     SWIPE,
@@ -26,7 +28,7 @@ def test_the_same_seed_gives_the_same_script_and_another_seed_another_order():
     assert build_script(7) != build_script(8)
 
 
-def test_default_script_covers_every_prompt_and_lasts_about_five_minutes():
+def test_default_script_covers_every_prompt_and_its_length():
     script = build_script(1)
     kinds = [(segment.kind, segment.target) for segment in script]
     for pose in POSE_TARGETS:
@@ -34,9 +36,11 @@ def test_default_script_covers_every_prompt_and_lasts_about_five_minutes():
     for swipe in SWIPE_TARGETS:
         assert kinds.count((SWIPE, swipe)) == 3
     assert sum(kind == REST for kind, _ in kinds) == 4
-    assert sorted(target for kind, target in kinds if kind == DISTRACTOR) == sorted(DISTRACTOR_INSTRUCTIONS)
+    assert sorted(target for kind, target in kinds if kind == DISTRACTOR) == sorted(DISTRACTOR_PROMPTS)
     assert sum(kind == TWO_HANDS for kind, _ in kinds) == 2
-    assert 4.5 * 60 <= script_seconds(script) <= 5.5 * 60
+    # 24 poses x 7 s + 12 swipes x 7.5 s + 4 rests x 11 s + 6 distractors x 10 s + 2 x 7.5 s.
+    assert script_seconds(script) == pytest.approx(377.0)
+    assert script_seconds(script, REVIEW_SECONDS) == pytest.approx(377.0 + 48 * REVIEW_SECONDS)
 
 
 @pytest.mark.parametrize("seed", range(40))
@@ -56,8 +60,8 @@ def test_repeat_numbers_count_each_prompt():
 def test_prompts_name_the_apps_poses_and_swipe_directions():
     assert set(POSE_TARGETS) == {pose.name for pose in Pose} - {"UNKNOWN"}
     assert set(SWIPE_TARGETS) == {direction.name for direction in SwipeDirection}
-    assert set(POSE_INSTRUCTIONS) == set(POSE_TARGETS)
-    assert set(DISTRACTOR_TITLES) == set(DISTRACTOR_INSTRUCTIONS)
+    assert set(POSE_PROMPTS) == set(POSE_TARGETS)
+    assert set(SWIPE_PROMPTS) == set(SWIPE_TARGETS)
 
 
 def test_every_prompt_but_pointing_has_an_intended_event():
@@ -67,6 +71,13 @@ def test_every_prompt_but_pointing_has_an_intended_event():
     assert {"clutch", "swipe_armed"} & ACTIVATIONS == set()
 
 
-def test_titles_and_instructions_exist_for_every_segment():
+def test_every_segment_has_english_and_turkish_text():
     for segment in build_script(5):
-        assert segment.title and segment.instruction
+        prompt = segment.prompt
+        assert prompt.title and prompt.title_tr and prompt.how and prompt.how_tr
+        # Turkish capitals are written out: an upper-cased "i" would be "I", not "İ".
+        assert prompt.title_tr == prompt.title_tr.upper() or "İ" in prompt.title_tr
+
+
+def test_v1_files_stay_readable():
+    assert SUPPORTED_PROTOCOLS == ("clips-v1", "clips-v2")

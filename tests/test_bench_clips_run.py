@@ -310,3 +310,16 @@ def test_cli_refuses_a_learned_classifier_it_cannot_load(clip, tmp_path, monkeyp
     argv = ["--clips", str(clip.label_path.parent), "--backend", "scripted", "--classifier", "learned", "--out", str(tmp_path)]
     assert run.main(argv) == 2
     assert "not usable" in capsys.readouterr().err
+
+
+def test_a_take_with_a_skipped_segment_is_scored(clip, tmp_path):
+    # The PINCH segment (script index 2) was skipped: its frames are a void, the index a gap.
+    kept = tuple(segment for segment in SEGMENTS if segment.index != 2)
+    times = [frame_time(frame) for frame in range(FRAMES)]
+    path = tmp_path / "take.jsonl"
+    write_labels(path, {**clip.header}, times, list(range(1, FRAMES + 1)), kept, [{"from_frame": 90, "to_frame": 150, "reason": "skip"}], {"frames": FRAMES})
+    result = run.benchmark_clip(read_labels(path), SPEC, ScriptedBackend, CONFIG)
+    assert [outcome["index"] for outcome in result["segments"]] == [0, 1, 3, 4, 5, 6]
+    assert "pose:PINCH" not in result["counts"]["actions"]
+    assert result["counts"]["unintended"]["mouse"]["unscored"] == 2  # The skipped and the voided pinch.
+    assert result["summary"]["action_hits"] == 3

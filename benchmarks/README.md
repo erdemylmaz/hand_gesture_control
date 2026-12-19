@@ -19,7 +19,8 @@ them. The result files hold only numbers, ids and hashes.
 
 ## 1. Filming session
 
-Plan on three takes of about 5 minutes each (the default script is 4.8 minutes). Use one
+Plan on three takes of about 8.5 minutes each (the default script, `clips-v2`, is 6.3 minutes
+of prompts plus 2.0 minutes of review screens; space on a review screen shortens it). Use one
 subject, the same camera, and the camera position the app is normally used from.
 
 ```sh
@@ -41,32 +42,47 @@ order. Use `--hand left` if the gestures are made with the left hand. More subje
 `--subject s02` and so on. Any other condition name works too, for example
 `--condition backlit`.
 
-**What the script asks for.** Each prompt has three phases:
+**What the script asks for.** Each prompt has three phases, then a review screen:
 
-- **cue**: the panel says what comes next and counts down;
+- **cue** (4 s, the "get ready" screen): what comes next and how to do it, in English and
+  Turkish (NEXT / SIRADAKİ), with a countdown. Keep your hands down until GO.
 - **GO**: perform the gesture;
-- **release**: drop the hand.
+- **release** (1 s): drop the hand;
+- **review** (2.5 s, then it continues by itself): keep the segment, or retry, go back or
+  skip it. Its frames are in the video but belong to no segment (void lines with reason
+  `review`), so no metric counts them.
+
+Rest and distractor segments and the review screen also show the next prompt as a hint.
 
 | Kind | Targets | Repeats (default) | Cue / active / release, s |
 |---|---|---|---|
-| pose | POINTING, PINCH, MIDDLE_PINCH, FIST, TWO_FINGER, OPEN_PALM, THUMBS_UP, THREE_FINGER | 3 each | 1.5 / 3.0 / 1.0 |
-| swipe | LEFT, RIGHT, UP, DOWN, each started from a still open palm | 3 each | 1.5 / 3.0 / 1.0 |
-| rest | hands out of view | 4 | 1.5 / 5.0 / 0.5 |
-| distractor | scratch head, drink, type, wave, touch face, phone | one each | 1.5 / 6.0 / 0.5 |
-| two hands | both open palms | 2 | 1.5 / 4.0 / 1.0 |
+| pose | POINTING, PINCH, MIDDLE_PINCH, FIST, TWO_FINGER, OPEN_PALM, THUMBS_UP, THREE_FINGER | 3 each | 4.0 / 2.0 / 1.0 |
+| swipe | LEFT, RIGHT, UP, DOWN: open palm, still about half a second, one quick sweep, hand down | 3 each | 4.0 / 2.5 / 1.0 |
+| rest | hands out of view | 4 | 4.0 / 6.0 / 1.0 |
+| distractor | scratch head, drink, type, wave, touch face, phone | one each | 4.0 / 5.0 / 1.0 |
+| two hands | both open palms | 2 | 4.0 / 2.5 / 1.0 |
 
-The same prompt never runs twice in a row. Rests, distractors and two-hand segments are
-spread evenly through the take.
+48 segments: 377 s of prompts plus 48 review screens of 2.5 s, about 8.3 minutes without
+pauses. `--pose-reps 2 --swipe-reps 2` gives a shorter take. The same prompt never runs
+twice in a row. Rests, distractors and two-hand segments are spread evenly through the take.
 
-**Keys while filming:**
+**Keys while filming** (the window shows them in English and Turkish; Caps Lock does not matter):
 
-- `p` or space: pause. The interrupted segment restarts when you resume.
-- `r`: redo the current segment. While the next segment is still counting down, `r` redoes
-  the previous one.
-- `q` or `Esc`, pressed twice: discard the whole take. Nothing is kept.
+| Key | On the review screen | During a segment |
+|---|---|---|
+| `r` | retry this segment (Tekrar) | restart it |
+| `b` | go back: redo the previous segment, then this one (Geri) | the same |
+| `s` | skip it: left out of the labels (Atla) | skip it now |
+| space | continue now (Devam) | pause |
+| `p` | pause; the review shows again on resume | pause; the segment restarts on resume |
+| `q` or `Esc`, twice | discard the whole take | the same |
 
-Closing the window also discards the take. Frames of a paused or redone attempt stay in the
-video but are marked void, and no metric uses them.
+During the "type on the keyboard" distractor (and the first second of its review) every key
+but `Esc` is ignored, so typing cannot pause, skip or discard anything. Closing the window
+discards the take. Frames of a paused, retried, skipped or redone attempt stay in the video
+but are marked void, and no metric uses them. A skipped segment leaves a gap in the segment
+indices and is listed in the footer (`skipped_segments`); the runner and metrics score the
+segments that remain.
 
 **Safety checks:**
 
@@ -150,8 +166,9 @@ spans partition the take except for void frames (paused or redone attempts), whi
 counts.
 
 **Scored frames** of a segment are the active-phase frames (GO to `end_frame`) at least
-`settle` seconds after GO. The default settle is 1.0 s (`--settle`). It gives the person
-time to react and form the pose. Counts use only scored frames unless stated otherwise.
+`settle` seconds after GO. The default settle is 0.8 s (`--settle`): about 0.3 s to react
+to GO, 0.4 s to raise and form the hand, and the app's 3-of-5 vote (0.1 s at 30 fps). A
+2.0 s pose therefore has 1.2 s scored. Counts use only scored frames unless stated otherwise.
 
 **Pooling.** Every result stores numerators and denominators. Pooling over clips,
 conditions or "all" sums them and then divides. Means of per-clip ratios are never used. A
