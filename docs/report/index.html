@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand gesture models: benchmark</title>
+<meta name="claude:search" content="A results report for a university hand gesture recognition project: MediaPipe Hands against hand and gesture detectors on the HaGRIDv2 test images, with recall by hand size, the gesture-to-pose mapping check and the pilot training plan. Tables and bar rows on a deep blue title band.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#070f26);--ink:light-dark(#0b1f4b,#e8ecf6);--soft:light-dark(#4a5878,#a9b4cc);--band:#0b1f4b;--panel:light-dark(#f3f5fa,#0f1b3d);--line:light-dark(#d9deea,#24325a);--mag:#e0115f;--mp:light-dark(#7d8bb0,#8f9cc0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(30px,4.6vw,48px);font-weight:700}
+h2{font-size:clamp(22px,3vw,30px);font-weight:700;margin-bottom:12px}
+h3{font-size:18px;font-weight:700;margin:22px 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{background:var(--band);color:#fff;padding:36px 0 30px}
+header p{color:#c9d3ea;margin-top:14px}
+header .meta{font-size:14px;color:#9fb0d6;margin-top:6px}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start;padding:28px 0 8px}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fig{background:var(--panel);border-radius:10px;padding:14px}
+.fig b{display:block;font:700 34px/1 "Red Hat Display",sans-serif}
+.fig span{font-size:14px;color:var(--soft)}
+.fig.hot b{color:var(--mag)}
+.chart{background:var(--panel);border-radius:12px;padding:18px}
+.grp{margin-bottom:16px}
+.grp h4{margin:0 0 6px;font:600 15px "Red Hat Text",sans-serif}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr) 52px;gap:10px;align-items:center;font-size:14px;margin:4px 0}
+.track{background:light-dark(#e3e7f1,#1a2850);height:16px;border-radius:3px;overflow:hidden}
+.bar{height:100%;background:var(--mp)}
+.bar.ref{background:var(--ink)}
+.bar.low{background:var(--mag)}
+.num{text-align:end;font-variant-numeric:tabular-nums}
+section{padding:26px 0;border-top:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:start;vertical-align:top}
+th{font-weight:600;color:var(--soft);font-size:14px}
+td.n{text-align:end}
+tr.us td{color:var(--mag);font-weight:600}
+.note{font-size:14px;color:var(--soft)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:13px;background:var(--panel)}
+.pill.run{background:var(--mag);color:#fff}
+pre,.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:18px;font-size:15px;padding:12px 0;white-space:nowrap}
+nav a{color:var(--ink)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}.row{grid-template-columns:110px minmax(0,1fr) 46px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header><div class="wrap">
+<h1>MediaPipe misses one small hand in three; a detector trained on HaGRID misses almost none</h1>
+<p>First measured results of the CENG391 hand gesture project: the MediaPipe baseline the app uses today and the HaGRID authors' reference detectors, on 6,000 test images of people never seen in training. Our own models are training now and are added here as each one finishes.</p>
+<div class="meta">19 Dec 2026, evening. Branch feat/model-benchmark. Every number comes from a file in benchmarks/results/.</div>
+</div></header>
+
+<div class="wrap">
+<nav class="scroll"><a href="#detect">Hand detection</a><a href="#poses">Gestures to poses</a><a href="#joints">Joints</a><a href="#ours">Our models</a><a href="#next">Next</a><a href="#method">Method</a></nav>
+
+<div class="hero">
+<div class="chart" id="sizechart">
+<h3 style="margin-top:0">Hands found, by hand size (recall at IoU 0.5)</h3>
+<div id="bars"></div>
+<p class="note">Size = square root of the hand box area over the image area: small under 0.10 (1,416 hands), medium 0.10 to 0.15 (3,134), large over 0.15 (3,759). Each model at the threshold the app uses.</p>
+</div>
+<div>
+<div class="figs">
+<div class="fig hot"><b>0.667</b><span>MediaPipe recall on small hands</span></div>
+<div class="fig"><b>0.910</b><span>MediaPipe F1, all hands, IoU 0.5</span></div>
+<div class="fig"><b>0.982</b><span>HaGRID authors' hand detector F1</span></div>
+</div>
+<h3>What this means</h3>
+<p>MediaPipe is very precise (0.961) but loses hands that are far from the camera. HaGRID covers people 0.5 to 4 m away, which is where a trained detector should win, and the authors' detector shows it can: recall 0.994 on small hands.</p>
+<p>That detector was trained on all of HaGRID's training images, ours on a 48,000-image subset for 16 epochs, so it is a ceiling, not a rival. The question for our pilots is how close a small budget gets.</p>
+<p class="note">Box shape caps MediaPipe at IoU 0.75: even HaGRID's own joints, boxed the same way, overlap the annotated box at 0.75 or more for only 80.8% of hands. Compare MediaPipe with detectors at IoU 0.3 and 0.5.</p>
+</div>
+</div>
+
+<section id="detect">
+<h2>Hand detection on the HaGRIDv2 test images</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Model</th><th>Threshold</th><th>Precision</th><th>Recall</th><th>F1 @0.5</th><th>F1 @0.3</th><th>F1 @0.75</th><th>AP50</th></tr></thead>
+<tbody id="dettab"></tbody></table></div>
+<p class="note">MediaPipe gives no box score, so it has no AP; its operating points come from its detection-confidence setting. Its box is drawn around its joints with padding fitted on training images. The gestures model draws one box around both hands for two-handed gestures, as it was trained to; per hand, which is what the app needs, it reaches F1 0.801; against its own two-hand boxes 0.979.</p>
+<h3>Where MediaPipe loses hands, by gesture</h3>
+<div id="classbars"></div>
+<p class="note">Recall at IoU 0.5, MediaPipe at threshold 0.5. The authors' hand detector finds at least 99% of every class.</p>
+</section>
+
+<section id="poses">
+<h2>From joints to the app's poses: the learned classifier beats the hand-written rules</h2>
+<div class="two">
+<div>
+<p>The app turns 21 joints into one of its poses with hand-written rules. We trained a small network (42 inputs, 256, 256, 34 classes) on the joints of the 48,000 training images to do the same job, and compared both on MediaPipe's joints for the test images.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Classifier</th><th>Mapped gestures right</th><th>Unmapped gestures that trigger an action</th></tr></thead>
+<tbody>
+<tr><td>Hand-written rules</td><td class="n">79.9%</td><td class="n">52.4%</td></tr>
+<tr class="us"><td>Learned classifier</td><td class="n">93.6%</td><td class="n">5.9%</td></tr>
+</tbody></table></div>
+<p class="note">Share of found hands. "Unmapped" are HaGRID gestures the app has no pose for (for example rock, call, thumb_index); any pose for them is a false activation. On its own the classifier reaches accuracy 0.959 and macro-F1 0.962 over 34 classes on 7,352 test hands. Its inputs are MediaPipe joints, as are its labels' source.</p>
+</div>
+<div>
+<h3 style="margin-top:0">Where the rules fail</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>HaGRID gesture</th><th>Should be</th><th>Rules</th><th>Learned</th></tr></thead>
+<tbody id="posetab"></tbody></table></div>
+<p class="note">Share of each class's hands given the right pose. Below, unmapped gestures the rules turn into an action: three2 becomes TWO_FINGER 97.2%, thumb_index becomes POINTING 94.9%, mute becomes POINTING 76.3%.</p>
+</div>
+</div>
+</section>
+
+<section id="joints">
+<h2>Joints: only agreement with MediaPipe can be measured on HaGRID</h2>
+<p>HaGRID's joint labels were made by MediaPipe itself, so they cannot say how accurate MediaPipe is, and for our models they measure how closely we copy it. MediaPipe found 6,732 of the 7,352 labelled hands; on those, 81.4% of joints lie within 5% of the hand size of the label and 91.2% within 10%. Accuracy claims will come from about 200 frames of our own webcam clips with joints clicked by hand.</p>
+</section>
+
+<section id="ours">
+<h2>Our models: training on Colab now</h2>
+<p>Eight pilot runs, identical settings (512 px, 16 epochs, SGD, seed 0), one after another on one T4 GPU: Colab refused extra sessions. Expected finish about 05:15 Istanbul time, about 33 compute units.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Run</th><th>Task</th><th>Starts from</th><th>State</th></tr></thead>
+<tbody id="runtab"></tbody></table></div>
+<p class="note">Joints = hand box and 21 joints, the project's main model. Gestures = box and gesture class. The 48,000 / 6,000 / 6,000 subset keeps HaGRID's split by person; 12.5% of hands have no joint labels (MediaPipe missed them when the dataset was labelled) and keep their box. The median hand is 61 px tall at 512 px.</p>
+</section>
+
+<section id="next">
+<h2>Next</h2>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Step</th><th>Who</th><th>When</th></tr></thead>
+<tbody>
+<tr><td>Film three webcam takes (normal, dim, far) with the prompted recorder</td><td>Erdem</td><td>Tonight</td></tr>
+<tr><td>Run every model on the clips: action fired, false activations, frames per second</td><td>Claude</td><td>After filming and training</td></tr>
+<tr><td>Click joints on about 200 frames for an accuracy check that does not come from MediaPipe</td><td>Team</td><td>After filming</td></tr>
+<tr><td>Add each pilot to this page as it finishes; pick the model to train fully</td><td>Claude, then team</td><td>20 Dec morning</td></tr>
+<tr><td>Calibrate the 2D pinch rule on the clips; pull request to the main repo</td><td>Claude, Berkay reviews</td><td>20 Dec</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="method">
+<h2>Method</h2>
+<p>Data: HaGRIDv2 at 512 px, a seeded 60,000-image subset balanced over 34 classes, taken from the official zip by range requests on Colab. Test part: 6,000 images, 8,309 hands, 2,059 people, none of them in training. Two people found in both official train and test were removed from test.</p>
+<p>A prediction matches a hand at IoU 0.5 unless stated. MediaPipe runs in image mode with up to two hands. Detectors keep every box above their threshold. Thresholds named "app" are the ones the app uses. Code: benchmarks/images; full tables: python -m benchmarks.images.report.</p>
+<p class="note">Speed is not shown: Colab timings came from a loaded shared CPU. Speed is measured on the Mac with the clips. Dataset licence: a CC BY-SA 4.0 variant (HaGRID authors).</p>
+</section>
+</div>
+
+<script>
+{
+const sizes=[
+ ["MediaPipe (app)",[.667,.865,.939],"mp"],
+ ["Authors' hand detector",[.994,.998,.999],"ref"]];
+const names=["Small hands","Medium hands","Large hands"];
+document.getElementById('bars').innerHTML=names.map((n,i)=>`<div class="grp"><h4>${n}</h4>${sizes.map(([m,v,k])=>`<div class="row"><span>${m}</span><div class="track"><div class="bar ${k==='ref'?'ref':(v[i]<.8?'low':'')}" style="width:${v[i]*100}%"></div></div><span class="num">${v[i].toFixed(3)}</span></div>`).join('')}</div>`).join('');
+const det=[
+ ["MediaPipe","0.1",.948,.895,.921,.948,.749,"–"],
+ ["MediaPipe","0.5 (app)",.961,.865,.910,.934,.750,"–"],
+ ["MediaPipe","0.9",.984,.424,.593,.600,.521,"–"],
+ ["Authors' hand detector, YOLOv10n","0.25 (app)",.966,.998,.982,.982,.971,.989],
+ ["Authors' gesture detector, YOLOv10n, per hand","0.25 (app)",.854,.754,.801,.863,.735,.662]];
+document.getElementById('dettab').innerHTML=det.map(r=>`<tr>${r.map((c,i)=>`<td${i>1?' class="n"':''}>${typeof c==='number'?c.toFixed(3):c}</td>`).join('')}</tr>`).join('');
+const cls=[["holy",.393],["timeout",.594],["xsign",.756],["no_gesture",.814],["mute",.825],["dislike",.831],["one",.859],["palm",.966]];
+document.getElementById('classbars').innerHTML=cls.map(([c,v])=>`<div class="row"><span>${c}</span><div class="track"><div class="bar ${v<.8?'low':''}" style="width:${v*100}%"></div></div><span class="num">${v.toFixed(3)}</span></div>`).join('');
+const pose=[["like","THUMBS_UP","40.7%","85.3%"],["point","POINTING","23.9%","83.5%"],["stop","OPEN_PALM","64.8%","90.3%"],["stop_inverted","OPEN_PALM","61.9%","87.5%"],["ok","PINCH","55.9%","55.9%"],["palm","OPEN_PALM","95.5%",""],["fist","FIST","84.2%",""],["three","THREE_FINGER","84.1%",""]];
+document.getElementById('posetab').innerHTML=pose.map(r=>`<tr>${r.map((c,i)=>`<td${i>1?' class="n"':''}>${c||'–'}</td>`).join('')}</tr>`).join('');
+const runs=[["joints-yolo26n","Joints","YOLO26n-pose","run"],["gestures-yolo26n","Gestures","YOLO26n",""],["joints-yolo11n","Joints","YOLO11n-pose",""],["joints-yolo26s","Joints","YOLO26s-pose",""],["gestures-yolo11n","Gestures","YOLO11n",""],["gestures-yolov10n","Gestures","YOLOv10n",""],["gestures-yolo26s","Gestures","YOLO26s",""],["hands-yolov10n","Hand box","YOLOv10n",""]];
+document.getElementById('runtab').innerHTML=runs.map(([a,b,c,s])=>`<tr><td>${a}</td><td>${b}</td><td>${c}</td><td><span class="pill ${s}">${s?'Training':'Queued'}</span></td></tr>`).join('');
+}
+</script>
+</body>
+</html>
