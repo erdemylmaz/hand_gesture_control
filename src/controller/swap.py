@@ -12,12 +12,20 @@ KEY_CODE_UP_ARROW = 126
 class SwapController:
     """Taps Control + arrow, which macOS handles whichever app has keyboard focus."""
 
-    def __init__(self, post_event: Callable[[object], None] | None = None) -> None:
+    def __init__(
+        self,
+        post_event: Callable[[object], None] | None = None,
+        run_script: Callable[[int], None] | None = None,
+    ) -> None:
+        # An injected `post_event` means a test or a replay: nothing may reach the OS then,
+        # so the System Events fallback is off unless a `run_script` is injected as well.
         if post_event is None:
             from src.controller.quartz_mouse import post_to_hid_tap
 
             post_event = post_to_hid_tap
+            run_script = run_script or self._trigger_system_space_switch
         self._post_event = post_event
+        self._run_script = run_script
 
     def next_space(self) -> None:
         self._tap(KEY_CODE_RIGHT_ARROW)
@@ -38,7 +46,8 @@ class SwapController:
             self._post_event(up)
         # macOS Window Server ignores CGEvent synthetic Control flags for Spaces navigation;
         # dispatching via System Events reliably triggers the virtual desktop slide animation:
-        self._trigger_system_space_switch(key_code)
+        if self._run_script is not None:
+            self._run_script(key_code)
 
     @staticmethod
     def _trigger_system_space_switch(key_code: int) -> None:

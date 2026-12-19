@@ -51,3 +51,19 @@ def test_swap_failed_event_creation_posts_nothing(monkeypatch):
     with pytest.raises(RuntimeError):
         SwapController(post_event=posted.append).next_space()
     assert posted == []
+
+
+def test_injected_post_event_never_runs_the_system_events_script(monkeypatch):
+    calls = []
+    monkeypatch.setattr(SwapController, "_trigger_system_space_switch", staticmethod(calls.append))
+    controller = SwapController(post_event=lambda _event: None)
+    controller.next_space()
+    controller.previous_space()
+    controller.mission_control()
+    assert calls == []
+
+
+def test_injected_script_runner_gets_the_key_code():
+    scripts = []
+    SwapController(post_event=lambda _event: None, run_script=scripts.append).previous_space()
+    assert scripts == [123]
