@@ -19,8 +19,9 @@ them. The result files hold only numbers, ids and hashes.
 
 ## 1. Filming session
 
-Plan on three takes of about 9 minutes each (the default script, `clips-v2`, is 7.1 minutes
-of prompts plus 2.0 minutes of review screens; space on a review screen shortens it). Use one
+Plan on three takes. The default script, `clips-v2`, is 7.1 minutes of prompts; after each
+of its 48 segments a review screen waits until you press a key, so a take lasts 7.1 minutes
+plus the time you spend reviewing. Use one
 subject, the same camera, and the camera position the app is normally used from.
 
 ```sh
@@ -48,9 +49,11 @@ order. Use `--hand left` if the gestures are made with the left hand. More subje
   Turkish (NEXT / SIRADAKİ), with a countdown. Keep your hands down until GO.
 - **GO**: perform the gesture;
 - **release** (1 s): drop the hand;
-- **review** (2.5 s, then it continues by itself): keep the segment, or retry, go back or
-  skip it. Its frames are in the video but belong to no segment (void lines with reason
-  `review`), so no metric counts them.
+- **review** (no time limit): a replay of what was just recorded loops in the preview until
+  you keep the segment (space or Enter), retry it, go back or skip it. Nothing is recorded
+  while it is on screen, so the next segment's cue directly follows this segment in the
+  video. (Takes filmed before the review waited for a key have its frames as void lines with
+  reason `review`; no metric counts them.)
 
 Rest and distractor segments and the review screen also show the next prompt as a hint.
 
@@ -62,8 +65,8 @@ Rest and distractor segments and the review screen also show the next prompt as 
 | distractor | scratch head, drink, type, wave, touch face, phone | one each | 4.0 / 5.0 / 1.0 |
 | two hands | both open palms | 2 | 4.0 / 3.5 / 1.0 |
 
-48 segments: 427 s of prompts plus 48 review screens of 2.5 s, about 9.1 minutes without
-pauses. `--pose-reps 2 --swipe-reps 2` gives a shorter take. The same prompt never runs
+48 segments: 427 s (7.1 minutes) of prompts, plus the time you spend on the 48 review
+screens. `--pose-reps 2 --swipe-reps 2` gives a shorter take. The same prompt never runs
 twice in a row. Rests, distractors and two-hand segments are spread evenly through the take.
 
 **Keys while filming** (the window shows them in English and Turkish; Caps Lock does not matter):
@@ -73,7 +76,7 @@ twice in a row. Rests, distractors and two-hand segments are spread evenly throu
 | `r` | retry this segment (Tekrar) | restart it |
 | `b` | go back: redo the previous segment, then this one (Geri) | the same |
 | `s` | skip it: left out of the labels (Atla) | skip it now |
-| space | continue now (Devam) | pause |
+| space or Enter | keep it and start the next one (Sakla, devam et) | space pauses |
 | `p` | pause; the review shows again on resume | pause; the segment restarts on resume |
 | `q` or `Esc`, twice | discard the whole take | the same |
 

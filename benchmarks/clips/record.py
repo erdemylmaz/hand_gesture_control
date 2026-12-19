@@ -8,11 +8,12 @@ and saves the raw frames as H.264 plus a JSONL label file (see `labels`) into
 records/clips/. Frames are stored exactly as `CameraStream(mirror=True)` hands them to
 the live app's detector, so every model sees the same orientation as in the app.
 
-Each segment is followed by a short review screen: r retries it, b goes back and redoes the
-previous one too, s skips it (it is left out of the labels), space continues at once, and
-it continues by itself after REVIEW_SECONDS. During a segment r restarts it, b goes back,
-s skips it, and p or space pauses (the segment restarts on resume). q or Esc twice
-discards the whole take. Clips show faces: they stay in records/, which git ignores.
+Each segment is followed by a review screen that loops a replay of the attempt and waits
+for a key: space or Enter keeps the segment and starts the next one, r retries it, b goes
+back and redoes the previous one too, s skips it (it is left out of the labels). Nothing is
+recorded while the review is on screen. During a segment r restarts it, b goes back, s
+skips it, and p or space pauses (the segment restarts on resume). q or Esc twice discards
+the whole take. Clips show faces: they stay in records/, which git ignores.
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ MAX_FRAME_GAP_S = 0.5
 FIRST_FRAME_TIMEOUT_S = 5.0
 STALE_PARTIAL_SECONDS = 600
 TYPING_REVIEW_LOCK_S = 1.0  # Keys typed in the last moment of the typing distractor must not act.
+REPLAY_WIDTH = 320  # Replay copies are small: a 4.5 s attempt is about 30 MB at this size.
 KEY_NONE = 255
 KEY_ESC = 27
 KEY_CLOSED = -2  # The window was closed with its button.
@@ -93,8 +95,8 @@ class TakeController:
     Pure logic: it sees only capture timestamps and keys, so tests drive it directly.
     Segments advance on capture time, which keeps the label frame indices consistent
     with the timestamps whatever the camera's real frame rate. After each segment a review
-    screen runs for `review_s`; its frames are kept but belong to no segment (void "review").
-    Every kept frame ends up in exactly one segment or one void.
+    screen waits until the person keeps (space or Enter), retries, goes back or skips; its
+    frames are not recorded. Every kept frame ends up in exactly one segment or one void.
     """
 
     def __init__(self, script: Sequence[PlannedSegment], review_s: float = REVIEW_SECONDS) -> None:
@@ -121,14 +123,11 @@ class TakeController:
             return False
         index = self.written
         if self._review is not None:
+            # The review waits for the person; its frames are not recorded.
             if self._review.start_t is None:
-                self._review = _Review(t, index)
-            elif t - self._review.start_t >= self.review_s:
-                self._end_review(index)
-                if self.done:
-                    return False
-            if self._review is not None:
-                return self._keep(t)
+                self._review = _Review(t)
+            self._last_t = t
+            return False
         if self._attempt is not None and self._last_t is not None and t - self._last_t > MAX_FRAME_GAP_S:
             self._void_attempt("camera_gap")
         if self._attempt is None:
@@ -137,8 +136,9 @@ class TakeController:
         elapsed = t - self._attempt.start_t
         if elapsed >= timing.total:
             self._complete(index)
-            self._review = _Review(t, index)
-            return self._keep(t)
+            self._review = _Review(t)
+            self._last_t = t
+            return False
         if elapsed >= timing.cue and self._attempt.start_frame is None:
             self._attempt = replace(self._attempt, start_frame=index)
         if elapsed >= timing.cue + timing.active and self._attempt.end_frame is None:
@@ -183,7 +183,7 @@ class TakeController:
         self._advance()
 
     def proceed(self) -> None:
-        """space on the review screen: keep the segment and start the next one now."""
+        """space or Enter on the review screen: keep the segment and start the next one."""
         if self._can_navigate() and self._review is not None:
             self._end_review(self.written)
 
@@ -250,10 +250,7 @@ class TakeController:
         if self._paused:
             return replace(base, phase=Phase.PAUSED)
         if self._review is not None:
-            elapsed = 0.0 if self._review.start_t is None else t - self._review.start_t
-            return replace(
-                base, phase=Phase.REVIEW, phase_left_s=max(self.review_s - elapsed, 0.0), progress=elapsed / self.review_s
-            )
+            return replace(base, phase=Phase.REVIEW, phase_left_s=0.0, progress=0.0)
         if self._attempt is None:
             return base
         elapsed = t - self._attempt.start_t
@@ -358,7 +355,7 @@ def window_visible(title: str) -> bool:
 
 
 class PromptWindow:
-    def __init__(self, title: str = "Clip recorder - r retry, b back, s skip, space continue, p pause, q quit") -> None:
+    def __init__(self, title: str = "Clip recorder - space/Enter keep, r retry, b back, s skip, p pause, q quit") -> None:
         self._title = title
         self._shown = False
 
@@ -393,6 +390,7 @@ class TakeResult:
     voided_frames: int
     segments: int
     skipped: int = 0
+    measured_fps: float | None = None  # Over recorded time, as in the label footer.
 
 
 class Recorder:
@@ -423,6 +421,8 @@ class Recorder:
         self.label_path = self.out_dir / f"{clip_id}.jsonl"
         self._partial_video = self.out_dir / f"{clip_id}.partial{EXTENSION}"
         self._partial_labels = self.out_dir / f"{clip_id}.partial.jsonl"
+        self._replay: list[np.ndarray] = []  # The last attempt's GO and release frames, small.
+        self._replay_at = 0
 
     def run(self) -> TakeResult:
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -452,20 +452,37 @@ class Recorder:
         height, width = frame.image.shape[:2]
         timestamps: list[float] = []
         seqs: list[int] = []
+        # Reviews and pauses are not recorded, so kept frames are not one run of camera reads.
+        # Camera drops, recorded time and fps count only pairs of kept frames read one after
+        # the other; a review's wait is neither a drop nor recorded time.
+        previous: Frame | None = None
+        previous_kept = False
+        seq_gaps = 0
+        recorded_s = 0.0
+        recorded_pairs = 0
         # Sized from the first delivered frame: drivers may grant another size than asked.
         writer = self._writer_factory(self._partial_video, (width, height), NOMINAL_FPS)
         try:
             next_check = self._clock() + DISK_CHECK_SECONDS
             while True:
                 if frame is not None:
-                    if controller.accept(frame.timestamp):
+                    kept = controller.accept(frame.timestamp)
+                    if kept:
                         writer.write(frame.image)  # The clean frame; prompts go on a copy.
                         timestamps.append(frame.timestamp)
                         seqs.append(frame.seq)
+                        if previous_kept:
+                            seq_gaps += frame.seq - previous.seq - 1
+                            recorded_s += frame.timestamp - previous.timestamp
+                            recorded_pairs += 1
+                    previous, previous_kept = frame, kept
                     if controller.done:
                         break
-                    info = f"{self.header.get('condition')}  {self.header.get('subject')}  {len(timestamps)} frames"
-                    key = self.window.show(render(frame.image, controller.view(frame.timestamp), info))
+                    view = controller.view(frame.timestamp)
+                    self._remember(frame.image, view.phase, kept)
+                    info = f"{view.number}/{view.total}  {self.header.get('condition')}  {self.header.get('subject')}  {len(timestamps)} frames"
+                    shown = self._replay_frame(frame.image) if view.phase is Phase.REVIEW else frame.image
+                    key = self.window.show(render(shown, view, info))
                 else:
                     key = self.window.poll()
                 self._handle_key(key)
@@ -483,7 +500,8 @@ class Recorder:
         decoded = count_frames(self._partial_video)
         if decoded != len(timestamps):
             raise ClipFormatError(f"the video decodes to {decoded} frames, but {len(timestamps)} were written")
-        duration = timestamps[-1] - timestamps[0] if len(timestamps) > 1 else 0.0
+        duration = recorded_s  # Recorded time: the waits on review screens and pauses are left out.
+        measured_fps = round(recorded_pairs / duration, 2) if duration > 0 else None
         in_segments = sum(s.span_end_frame - s.cue_frame for s in controller.segments)
         review = sum(int(v["to_frame"]) - int(v["from_frame"]) for v in controller.voids if v["reason"] == "review")
         voided = len(timestamps) - in_segments - review
@@ -492,9 +510,9 @@ class Recorder:
         footer = {
             "frames": len(timestamps),
             "duration_s": round(duration, 3),
-            "measured_fps": round((len(timestamps) - 1) / duration, 2) if duration > 0 else None,
+            "measured_fps": measured_fps,
             "camera_dropped_frames": self.camera.dropped_frames,
-            "seq_gaps": sum(b - a - 1 for a, b in zip(seqs, seqs[1:])),
+            "seq_gaps": seq_gaps,
             "segments": len(controller.segments),
             "skipped_segments": sorted(controller.skipped),
             "review_frames": review,
@@ -517,7 +535,30 @@ class Recorder:
             voided,
             len(controller.segments),
             len(controller.skipped),
+            measured_fps,
         )
+
+    def _remember(self, image: np.ndarray, phase: Phase, kept: bool) -> None:
+        """Keeps a small copy of what the person did, to replay it on the review screen."""
+        if not kept:
+            return
+        if phase is Phase.CUE:
+            self._replay, self._replay_at = [], 0
+        elif phase in (Phase.ACTIVE, Phase.RELEASE):
+            height, width = image.shape[:2]
+            scale = REPLAY_WIDTH / width
+            self._replay.append(cv2.resize(image, (REPLAY_WIDTH, round(height * scale)), interpolation=cv2.INTER_AREA))
+
+    def _replay_frame(self, live: np.ndarray) -> np.ndarray:
+        """The next frame of the looping replay, at the live frame's size; live if nothing was kept."""
+        if not self._replay:
+            return live
+        small = self._replay[self._replay_at % len(self._replay)]
+        self._replay_at += 1
+        height, width = live.shape[:2]
+        frame = cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR)
+        cv2.putText(frame, "REPLAY", (12, height - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2, cv2.LINE_AA)
+        return frame
 
     def _first_frame(self) -> Frame:
         deadline = self._clock() + FIRST_FRAME_TIMEOUT_S
@@ -545,7 +586,7 @@ class Recorder:
         elif controller.paused:
             if char in ("p", " "):
                 controller.toggle_pause()
-        elif controller.reviewing and char == " ":
+        elif controller.reviewing and (char == " " or key in (10, 13)):
             controller.proceed()
         elif char in ("p", " "):
             controller.toggle_pause()
@@ -595,7 +636,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
     script = build_script(args.seed, pose_reps=args.pose_reps, swipe_reps=args.swipe_reps)
     planned = script_seconds(script)
-    with_review = script_seconds(script, REVIEW_SECONDS)
     if args.list_cameras:
         from src.camera.devices import describe, list_cameras
 
@@ -608,10 +648,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"{number:3d}  {timing.cue:.1f}+{timing.active:.1f}+{timing.release:.1f} s  "
                 f"{segment.kind:10s} {segment.title}  /  {segment.prompt.title_tr}"
             )
-        print(
-            f"{len(script)} segments: {planned / 60:.1f} min of prompts, "
-            f"{with_review / 60:.1f} min with the {REVIEW_SECONDS:.1f} s review screens (without pauses)"
-        )
+        print(f"{len(script)} segments: {planned / 60:.1f} min of prompts, plus your review after each segment")
         return 0
 
     from src.camera.devices import resolve_camera
@@ -647,15 +684,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             "pose_reps": args.pose_reps,
             "swipe_reps": args.swipe_reps,
             "planned_seconds": round(planned, 1),
-            "planned_seconds_with_review": round(with_review, 1),
         },
         "timings": {kind: [t.cue, t.active, t.release] for kind, t in TIMINGS.items()},
-        "review_s": REVIEW_SECONDS,
+        "review": "waits for a key; not recorded",
         "tool": "benchmarks.clips.record",
     }
     print(
-        f"{len(script)} segments, about {with_review / 60:.1f} min. The window has the prompts; "
-        "after each segment: r retry, b back, s skip, space continue; p pause, q quit."
+        f"{len(script)} segments, {planned / 60:.1f} min of prompts plus your review after each. "
+        "The window has the prompts; after each segment: space or Enter keep, r retry, b back, "
+        "s skip; p pause, q quit."
     )
     camera = CameraStream(camera_index, width=CAMERA_SIZE[0], height=CAMERA_SIZE[1], mirror=True)
     recorder = Recorder(camera, PromptWindow(), args.out, clip_id, header, script)
@@ -674,8 +711,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"and {result.labels} ({result.label_bytes / 1e6:.2f} MB)"
     )
     print(
-        f"{result.frames} frames in {result.duration_s:.0f} s "
-        f"({(result.frames - 1) / result.duration_s if result.duration_s else 0:.1f} fps), "
+        f"{result.frames} frames in {result.duration_s:.0f} s of recording "
+        f"({result.measured_fps or 0:.1f} fps), "
         f"{result.segments} segments, {result.skipped} skipped, {result.voided_frames} frames voided, "
         f"{result.camera_dropped} frames dropped by the camera buffer"
     )

@@ -3,7 +3,8 @@
 A segment is cue (what comes next and how, with a countdown, hands down), active (do it)
 and release (lower the hand). The three phases together are the segment's span; spans of
 completed segments never overlap, and every event the app fires inside a span belongs to
-that segment. A short review screen follows each segment; its frames are in no span.
+that segment. A review screen follows each segment and waits for a key; it is not recorded
+(takes filmed before it waited kept its frames as void "review" lines, in no span).
 """
 
 from __future__ import annotations
@@ -199,8 +200,8 @@ TIMINGS = {
     DISTRACTOR: Timing(cue=4.0, active=5.0, release=1.0),
     TWO_HANDS: Timing(cue=4.0, active=3.5, release=1.0),
 }
-# The review screen after each segment (retry, back, skip, continue). Its frames belong to
-# no segment; space ends it early.
+# How long the review screen after each segment lasted when it continued by itself. It now
+# waits for a key and is not recorded; only `script_seconds` estimates still take this.
 REVIEW_SECONDS = 2.5
 
 

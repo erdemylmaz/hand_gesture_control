@@ -168,7 +168,7 @@ def render(image: np.ndarray, view: View, info: str = "") -> np.ndarray:
     left = preview_w + MARGIN
     right = canvas_w - MARGIN
     cv2.putText(canvas, info, (left, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.5, GREY, 1, cv2.LINE_AA)
-    if view.phase in (Phase.CUE, Phase.ACTIVE, Phase.RELEASE, Phase.REVIEW):
+    if view.phase in (Phase.CUE, Phase.ACTIVE, Phase.RELEASE):
         seconds = str(max(math.ceil(view.phase_left_s), 1))
         (text_w, _), _ = cv2.getTextSize(seconds, cv2.FONT_HERSHEY_SIMPLEX, 1.6, 4)
         cv2.putText(canvas, seconds, (right - text_w, INFO_HEIGHT + 44), cv2.FONT_HERSHEY_SIMPLEX, 1.6, color, 4, cv2.LINE_AA)
@@ -245,11 +245,10 @@ def _panel_items(
             _Text("r   Retry this one  ·  Tekrar", "bold", 21, WHITE, 10),
             _Text("b   Back: redo the previous one too  ·  Geri: öncekini de tekrarla", "bold", 21, WHITE),
             _Text("s   Skip it, not saved  ·  Atla, kaydedilmez", "bold", 21, WHITE),
-            _Text("space   Continue now  ·  Hemen devam", "bold", 21, WHITE),
+            _Text("space / Enter   Keep it, go on  ·  Sakla, devam et", "bold", 21, WHITE),
             _Text("p   Pause  ·  Duraklat", "bold", 21, WHITE),
             _Text("q   Quit  ·  Çık", "bold", 21, WHITE),
-            _Text("Continues by itself when the bar is full.  ·  Çubuk dolunca kendiliğinden devam eder.", "regular", 18, GREY, 8),
-            _Slot("bar", BAR_HEIGHT + 6),
+            _Text("Waits for you. Left: replay of what was recorded.  ·  Seni bekler. Solda kaydedilen hareket tekrar oynar.", "regular", 18, GREY, 8),
         ]
         return items + _next_hint(upcoming)
     if phase is Phase.CUE:
@@ -368,7 +367,7 @@ def _banner_text(view: View) -> tuple[str, str]:
         Phase.CUE: ("GET READY", "HAZIRLAN"),
         Phase.ACTIVE: ("GO!", "BAŞLA!"),
         Phase.RELEASE: ("LOWER", "İNDİR"),
-        Phase.REVIEW: ("REVIEW", "KONTROL"),
+        Phase.REVIEW: ("REPLAY", "TEKRAR İZLE"),
         Phase.PAUSED: ("PAUSED", "DURAKLATILDI"),
         Phase.CONFIRM_ABORT: ("DISCARD?", "SİLİNSİN Mİ?"),
         Phase.DONE: ("DONE", "BİTTİ"),
@@ -391,8 +390,8 @@ LEGENDS = {
         "r baştan   b geri (öncekini de)   s atla   p / boşluk duraklat   q çık",
     ),
     "review": (
-        "r retry   b back   s skip   space continue   p pause   q quit",
-        "r tekrar   b geri   s atla   boşluk devam   p duraklat   q çık",
+        "r retry   b back   s skip   space/Enter keep   p pause   q quit",
+        "r tekrar   b geri   s atla   boşluk/Enter sakla   p duraklat   q çık",
     ),
     "paused": ("p or space: continue   q quit", "p veya boşluk: devam   q çık"),
     "confirm": ("q or Esc: discard the take   any other key: go on", "q veya Esc: kaydı sil   başka tuş: devam"),
