@@ -229,9 +229,11 @@ def shards_todo(plan: list[dict], marker: Mapping) -> list[dict]:
     return [s for s in plan if s["name"] not in marker.get("shards", {})]
 
 
-def drive_mismatches(marker: Mapping, drive_dir: str) -> dict[str, tuple[int | None, int]]:
-    """Listed files whose Drive copy is missing or not the listed size, as {name: (found, listed)}. A VM
-    lost right after a copy can leave a shard listed whose upload to Drive never finished."""
+def drive_mismatches(marker: Mapping, drive_dir: str, names: Iterable[str] | None = None) -> dict[str, tuple[int | None, int]]:
+    """Listed files (all, or the shards in `names`, plus the labels) whose Drive copy is missing or not the
+    listed size, as {name: (found, listed)}. A VM lost right after a copy can leave a shard listed whose
+    upload to Drive never finished."""
+    names = None if names is None else set(names)
     def size(path: str) -> int | None:
         try:
             return os.path.getsize(path)
@@ -240,6 +242,8 @@ def drive_mismatches(marker: Mapping, drive_dir: str) -> dict[str, tuple[int | N
 
     bad = {}
     for name, entry in marker.get("shards", {}).items():
+        if names is not None and name not in names:
+            continue
         found = size(f"{drive_dir}/shards/{name}")
         if found != entry["bytes"]:
             bad[name] = (found, entry["bytes"])
@@ -629,11 +633,14 @@ def restore(drive_dir: str, root: str, train_shards: int | None = None, parallel
     marker = read_json(f"{drive_dir}/marker.json")
     if not marker:
         raise SystemExit(f"no {drive_dir}/marker.json: build {NAME} first (python -m training.full build)")
-    bad = drive_mismatches(marker, drive_dir)  # every listed file, also for a probe restore of one shard
-    if bad:
-        raise SystemExit(f"Drive copies differ from {drive_dir}/marker.json (found, listed bytes): {bad}. "
-                         "Rerun the build on a CPU session: it unlists and fetches them again.")
     names = restore_selection(marker, train_shards)
+    # a full restore checks every listed file; a probe restore only what it extracts (the build may
+    # still be uploading later shards)
+    bad = drive_mismatches(marker, drive_dir, None if train_shards is None else names)
+    if bad:
+        raise SystemExit(f"Drive copies differ from {drive_dir}/marker.json (found, listed bytes): {bad}. If the build "
+                         "session is still uploading, wait for its `flushed` line; otherwise rerun the build on a CPU "
+                         "session: it unlists and fetches them again.")
     done_dir = f"{root}/.restored"
     os.makedirs(done_dir, exist_ok=True)
     done_local = []

@@ -419,9 +419,14 @@ def test_a_short_drive_copy_is_unlisted_on_build_resume_and_refused_by_restore(t
     assert full.drive_mismatches(marker, drive) == {"shard-0002.tar": (1000, marker["shards"]["shard-0002.tar"]["bytes"])}
     root = str(tmp_path / "root")
     os.makedirs(root)
-    # restore checks every listed file up front, also when it only extracts val/test and one train shard
+    # a full restore checks every listed file up front; a probe restore only the shards it extracts
     with pytest.raises(SystemExit, match="shard-0002.tar"):
-        full.restore(drive, root, train_shards=1, reserve_gb=0, log=lambda text: None)
+        full.restore(drive, root, reserve_gb=0, log=lambda text: None)
+    probe_root = str(tmp_path / "probe-root")
+    os.makedirs(probe_root)
+    assert full.restore(drive, probe_root, train_shards=1, reserve_gb=0, log=lambda text: None)["shards"] == ["shard-0000.tar", "shard-0001.tar"]
+    with pytest.raises(SystemExit, match="shard-0002.tar"):
+        full.restore(drive, probe_root, train_shards=2, reserve_gb=0, log=lambda text: None)
     events = []
     args = type("Args", (), {"drive_dir": drive, "shard_images": 10, "seed": 0})()
     repaired, _ = full.open_marker(args, images, event=lambda kind, text: events.append(kind))
