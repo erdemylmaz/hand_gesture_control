@@ -4,7 +4,7 @@ Branch [`feat/model-benchmark`](https://github.com/erdemylmaz/hand_gesture_contr
 `BerkayYagizEren/hand_gesture_control`. A pull request to Berkay's repo follows now that the pilot comparison is in.
 Erdem's session keeps this file current; teammates post their own updates in [`status/`](status/README.md).
 
-**Last update: 20 Dec 2026, 21:45 (Istanbul)**
+**Last update: 20 Dec 2026, 23:50 (Istanbul)**
 
 ## What you need to do now
 
@@ -46,7 +46,7 @@ gesture detectors.
 | Hand-labelled joints, 200 frames in 5 parts | Pack ready, waiting for labellers |
 | Our models on the labelled joints | After the labels come back |
 | Best model chosen (Gantt 4D, 20 Dec) | Done: joints-yolo26n (Erdem, 20 Dec) |
-| Full training of joints-yolo26n on the whole HaGRIDv2 train split | Started 20 Dec; budget up to 90 Colab units; Colab is driven from an always-on server |
+| Full training of YOLO26n and YOLO26s on the whole HaGRIDv2 train split (821,458 images, 12 epochs each) | YOLO26n running since 20 Dec 23:37 on a Colab L4 (about 15 h); YOLO26s after it (about 22 h); budget 150 units in total |
 | Pull request to Berkay's repo | 20 Dec |
 
 ## Results so far
@@ -114,7 +114,7 @@ YOLO11n (rules).
 
 What we found:
 
-- YOLO26n-pose is the model for the full run. It runs in real time on the MacBook (45 fps) and has the fewest unwanted
+- YOLO26n-pose and YOLO26s-pose both get a full run. YOLO26n runs in real time on the MacBook (45 fps) and has the fewest unwanted
   mouse actions at rest (4, MediaPipe 7). YOLO26s-pose has the best joints (0.587) but is slower (31 fps) and took 1.5
   times as long to train. YOLO11n-pose is faster, but its joints are weaker (0.447) and it fired 18 unwanted mouse
   actions at rest.
@@ -193,8 +193,8 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 
 ## What comes next
 
-1. Full training of joints-yolo26n on the whole HaGRIDv2 train split, running on Colab, driven from the always-on
-   server; up to 90 units.
+1. Full training on the whole HaGRIDv2 train split (821,458 images), 12 epochs each, one after the other (Colab
+   allows one GPU session): YOLO26n until about 21 Dec 15:00, then YOLO26s until about 22 Dec evening.
 2. When it ends: score it on the HaGRID test images, the MacBook speed run and the webcam clip, as for the pilots, and
    put the model in the Drive folder **hand-gesture / export**.
 3. Labelled joints back from the team; compare MediaPipe and our models on them.
@@ -211,10 +211,10 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 - Model weights, the dataset, webcam clips and labelling frames are never committed.
 - One webcam take (normal light) is enough for now; dim and far takes are optional.
 - Labelling parts are assigned one per team member (table above); swap freely, but update the table.
-- YOLO26n-pose (joints-yolo26n) is the model we train fully, because of speed: real time on the MacBook, where
-  YOLO26s-pose is slower (Erdem, 20 Dec).
+- Both YOLO26n-pose and YOLO26s-pose are trained fully; the app's model menu will offer both (Erdem, 20 Dec).
+  YOLO26n is the fast option, YOLO26s the more accurate one.
 - The full run uses the whole HaGRIDv2 train split and starts from the pilot's weights (warm start).
-- Budget for the full run: up to 90 Colab units.
+- Budget for both full runs: 150 Colab units, split so both get 12 epochs (about 51 and 84 units).
 
 ## Open points for the team
 
@@ -223,6 +223,7 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 
 ## Log
 
+- 20 Dec, 23:37: full dataset on Drive (34 shards, 98 GB); YOLO26n full training started on an L4, YOLO26s next.
 - 20 Dec, 21:45: pilot results added here and on the report page; full training of joints-yolo26n started (whole train
   split, warm start from the pilot, up to 90 units; decided by Erdem).
 - 20 Dec, 20:23: speed of MediaPipe and the 8 ONNX models measured on the MacBook (M5).
