@@ -30,6 +30,11 @@ import tempfile
 import time
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# On the always-on server `colab` and the `caffeinate` shim live in ~/bin, which a non-login shell
+# (ssh host command, nohup from a script) does not have on PATH.
+_HOME_BIN = os.path.expanduser("~/bin")
+if os.path.isdir(_HOME_BIN) and _HOME_BIN not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = _HOME_BIN + os.pathsep + os.environ.get("PATH", "")
 RESULTS = os.path.join(REPO, "training", "results", "pilots")
 WEIGHTS = os.path.join(REPO, "models", "weights")
 LOGS = os.path.join(REPO, "training", "colab", "logs")
@@ -106,7 +111,8 @@ class Watcher:
             if entry.get("result"):
                 wanted.append((entry["result"], os.path.join(RESULTS, f"{name}.json")))
             if entry.get("status") == "error":
-                wanted.append((f"{status.get('persist')}/results/{name}.error.json", os.path.join(RESULTS, f"{name}.error.json")))
+                remote_error = entry.get("error_file") or f"{status.get('persist')}/results/{name}.error.json"
+                wanted.append((remote_error, os.path.join(RESULTS, f"{name}.error.json")))
             if entry.get("onnx") and self.args.pull_onnx:
                 wanted.append((entry["onnx"], os.path.join(WEIGHTS, f"{name}.onnx")))
             for remote, local in wanted:

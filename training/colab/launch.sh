@@ -9,7 +9,11 @@
 # hard deadline = now + (balance - FLOOR - MARGIN) / BURN; soft deadline = hard - 15 min.
 # The keep-alive client runs detached under caffeinate; its log is training/colab/logs/SESSION.keepalive.log.
 # Run training/colab/sync_code.sh SESSION first so the VM has the current code and config.
+# Other runners (see run_cell.py): set HG_RUNNER, HG_COMMAND, HG_EXTRA in the environment, e.g.
+#   HG_RUNNER=training.full HG_COMMAND=build training/colab/launch.sh hgdata 104.5
+#   HG_RUNNER=training.full_train HG_EXTRA="--units-per-hour 1.76 --batch 64" training/colab/launch.sh hgfull 104.5 2
 set -euo pipefail
+[ -d "$HOME/bin" ] && PATH="$HOME/bin:$PATH"  # the server keeps colab and a caffeinate shim there
 SESSION="$1"
 FLOOR="$2"
 MARGIN="${3:-1.5}"
@@ -30,8 +34,13 @@ PY
 )
 echo "balance $BALANCE, floor $FLOOR, margin $MARGIN, burn $RATE/h -> $HOURS h: soft deadline $SOFT, hard deadline $HARD"
 mkdir -p "$REPO/training/colab/logs"
+EXTRA_ENV=()
+for key in HG_RUNNER HG_COMMAND HG_EXTRA HG_RUNS HG_STOP_GRACE_MIN; do
+  [ -n "${!key:-}" ] && EXTRA_ENV+=(--env "$key=${!key}")
+done
+echo "runner: ${HG_RUNNER:-training.pilot} ${HG_COMMAND:-run} ${HG_EXTRA:-}"
 nohup caffeinate -is colab exec -s "$SESSION" -f "$REPO/training/colab/run_cell.py" --timeout 0 \
-  --env "HG_SESSION=$SESSION" --env "HG_DEADLINE=$SOFT" --env "HG_HARD_DEADLINE=$HARD" \
+  --env "HG_SESSION=$SESSION" --env "HG_DEADLINE=$SOFT" --env "HG_HARD_DEADLINE=$HARD" ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} \
   </dev/null >"$REPO/training/colab/logs/$SESSION.keepalive.log" 2>&1 &
 disown
 echo "keep-alive client pid $! (log training/colab/logs/$SESSION.keepalive.log)"
