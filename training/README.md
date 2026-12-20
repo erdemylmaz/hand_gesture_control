@@ -122,7 +122,7 @@ real run reads 98 GB that do not fit in RAM; even so the probe reads far fewer f
 compare the first real epoch with the plan (step 3). Pick one batch per model (a batch whose probe reports
 an error, e.g. out of memory, is not usable; yolo26s needs more GPU memory). `MIN_N` and `MIN_S` are the
 `minutes_per_epoch` of the chosen batches; `split` prints the `train_units` per run that give both the same,
-largest epoch count within 135 units (T4-like example: 112 and 168 min per epoch at 1.76 units/h give 12
+largest epoch count within 135 units (preliminary: rerun it in step 3 with the real restore minutes) (T4-like example: 112 and 168 min per epoch at 1.76 units/h give 12
 epochs each with 54.4 and 80.5 units). If the two sessions will be different GPU types, give each run its own
 U (and probe each type).
 
@@ -145,19 +145,34 @@ ends the probe session; the runs train on two new sessions (step 3), which resto
 
 ### 3. Train both runs (two GPU sessions, one watcher)
 
-For each run, on its own new session (`hgfull-n` for yolo26n, `hgfull-s` for yolo26s), with its batch `B`,
-its units/hour `U` and its share `T` from `split` (or the config's 54 / 81):
+Two new sessions, `hgfull-n` for yolo26n and `hgfull-s` for yolo26s. Restore both first:
 
 ```sh
-G=hgfull-n R=joints-yolo26n-full B=64 U=1.76 T=54.4     # then the same with hgfull-s, joints-yolo26s-full and its B, U, T
-colab drivemount -s $G && training/colab/sync_code.sh $G
-colab exec -s $G -f training/colab/prepare_full.py --timeout 0      # full restore; prints its minutes (M)
-X="--run $R --units-per-hour $U --batch $B --budget restore_minutes=M --budget train_units=$T"
+for G in hgfull-n hgfull-s; do
+  colab drivemount -s $G && training/colab/sync_code.sh $G
+  colab exec -s $G -f training/colab/prepare_full.py --timeout 0   # full restore; ends with "PREPARED in Ns"
+done
+M=25                                     # restore minutes: the larger PREPARED time, rounded up
+python3 -m training.full_train split --total-units 135 --budget restore_minutes=$M \
+  --run joints-yolo26n-full:MIN_N:U --run joints-yolo26s-full:MIN_S:U
+```
+
+then, for each run, with its batch `B`, its units/hour `U` and its share `T` from that `split`, check both
+before launching either:
+
+```sh
+G=hgfull-n R=joints-yolo26n-full B=64 U=1.76 T=54.4     # and: G=hgfull-s R=joints-yolo26s-full B=... U=... T=...
+X="--run $R --units-per-hour $U --batch $B --budget restore_minutes=$M --budget train_units=$T"
 colab exec -s $G -f training/colab/module_cell.py --timeout 0 --env HG_CMD="training.full_train check $X"
+```
+
+Both `check` outputs must show the same `new_plan.epochs`. Then launch each (same `G`, `R`, `X`):
+
+```sh
 HG_RUNNER=training.full_train HG_EXTRA="$X" training/colab/launch.sh $G 44.5 2 $U
 ```
 
-then one watcher for both:
+and start one watcher for both:
 
 ```sh
 nohup python3 training/colab/watch.py --sessions hgfull-n,hgfull-s --floor 44.5 --max-relaunches 10 \
@@ -167,7 +182,9 @@ nohup python3 training/colab/watch.py --sessions hgfull-n,hgfull-s --floor 44.5 
 **Run `check` before every launch**: it prints the decision (start/resume/evaluate), the run, its warm
 start, its share and the plan without writing anything. Any error exit of `run` ends with the keep-alive cell
 releasing the VM, so a launch that would fail costs a new session (Erdem's sign-in) and a full restore;
-`check` catches the same errors first. Launch only when it says what you expect.
+`check` catches the same errors first. Launch only when it says what you expect. `check` does not know the
+deadlines: it can say `resume` where `run` finds no time left in the share and only evaluates; the `share`
+line at launch is the authority.
 
 The first start freezes the plan in Drive `hand-gesture/runs/<run>/plan.json` (epochs, `train_units`, the
 formula and every input); every later launch resumes with those epochs. The runner warm-starts from the
@@ -200,19 +217,23 @@ colab exec -s $G -f training/colab/module_cell.py --timeout 0 --env HG_CMD="trai
 HG_RUNNER=training.full_train HG_EXTRA="$X" training/colab/launch.sh $G 44.5 2 $U
 ```
 
-and restart the watcher with the live sessions (`--sessions hgfull-n2,hgfull-s`). The runner finds
+The running watcher reports the lost session as `gone` and keeps watching the other one; start a second
+watcher for the new session only (`--sessions hgfull-n2 --floor 44.5`, same floor). The runner finds
 `last.pt`, `plan.json` and `spend.json` on Drive and resumes (a different `--epochs` or `train_units` is
 ignored and noted: the plan is frozen); the share left is the plan's `train_units` minus the units of the
-run's earlier sessions. Up to one epoch of work is lost per session loss.
+run's earlier sessions. Up to one epoch of work is lost per session loss, and a lost session's units are
+counted only up to its last epoch end (at most one epoch's units uncounted).
 
 - Pause at the next epoch end (no evaluation, VM released):
   `touch /tmp/STOP && colab upload -s $G /tmp/STOP /content/drive/MyDrive/hand-gesture/runs/$R/STOP`.
   Delete that file on Drive before resuming.
 - Change the epoch count (e.g. budget left after a loss-free run): resume with `--set-epochs N` in `X`; the
   cosine schedule is re-targeted from the current epoch (the checkpoint is patched on every resume to match
-  `plan.json`).
+  `plan.json`). More epochs need a larger share: `--set-epochs N --budget train_units=T` changes both in
+  the plan (`plan --run R --budget train_units=T ...` shows what T allows). A share alone is ignored.
 - Start over (keeps the old run as `runs/<run>.aside-<time>`, with its spend and result):
-  `--fresh --units-per-hour U` (or `--fresh --epochs N`) in `X`.
+  `--fresh --units-per-hour U --budget train_units=T` in `X`, with T what is really left for that run: the
+  new run starts a new spend count.
 
 ### 5. End: evaluation and export (automatic, per run)
 
@@ -229,14 +250,16 @@ training.
 ```
 minutes_per_epoch = (ceil(821458 / batch) * seconds_per_batch + val_seconds) / 60      # from the probe
 available         = train_units / units_per_hour * 60                                  # the run's share
-sessions          = ceil(hours / max_session_hours) + session_losses                   # iterated; 24 h, 1 loss
+sessions          = ceil(hours / max_session_hours) + session_losses                   # 24 h, 1 loss; the count with the most epochs
 overhead          = sessions * restore_minutes + cache_minutes + eval_export_minutes
                     + (sessions - 1) * minutes_per_epoch                                 # one lost epoch per extra session
 epochs            = min(max_epochs, floor((available - overhead) / (minutes_per_epoch * safety)))   # safety 1.10
 ```
 
-`split` finds the largest epoch count E that every run reaches with `units_for_epochs(E)` summing to at
-most the total, then hands out the rest in proportion without giving any run one more epoch. Budget values
+A session count is used only when it allows more epochs, so more units never mean fewer epochs. `split` finds
+the largest epoch count E that every run reaches with `units_for_epochs(E)` summing to at most the total,
+then hands out the rest in proportion without giving any run one more epoch; give it the same `--budget`
+values as the runs. Budget values
 live in `full_config.json` (`budget`, and `runs.<run>.budget` for the shares) and can be overridden with
 `--budget key=value`. Example: a T4 at 1.76 units/h and 112 / 168 min per epoch gives 12 epochs each, 52.1 +
 77.1 units predicted with one session loss per run. The watcher's floor (44.5 = 194.5 - 150) stays the hard
