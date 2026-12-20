@@ -13,8 +13,10 @@ Only small files cross the network to the Mac (the Mac may be on a mobile hotspo
 and each finished run's result JSON (to training/results/pilots/<name>.json). ONNX exports stay on
 Drive and are listed with their size; `--pull-onnx` also copies them to models/weights/<name>.onnx.
 A session whose runner is done is stopped once its result files are pulled and its exports are on
-Drive. Polls are at most every 5 minutes. When the balance is at or below --floor, every session gets a final pull and is stopped,
-and the watcher exits. It also exits when no watched session is left.
+Drive. Polls are at most every 5 minutes. `--sessions` takes several sessions (e.g. the two full training
+runs); each is stopped on its own when its runner is done, and --floor is one floor for all of them: when
+the balance is at or below it, every session still watched gets a final pull and is stopped, and the
+watcher exits. It also exits when no watched session is left.
 """
 
 from __future__ import annotations

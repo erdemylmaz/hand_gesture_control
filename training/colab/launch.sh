@@ -10,8 +10,11 @@
 # The keep-alive client runs detached under caffeinate; its log is training/colab/logs/SESSION.keepalive.log.
 # Run training/colab/sync_code.sh SESSION first so the VM has the current code and config.
 # Other runners (see run_cell.py): set HG_RUNNER, HG_COMMAND, HG_EXTRA in the environment, e.g.
-#   HG_RUNNER=training.full HG_COMMAND=build training/colab/launch.sh hgdata 104.5
-#   HG_RUNNER=training.full_train HG_EXTRA="--units-per-hour 1.76 --batch 64" training/colab/launch.sh hgfull 104.5 2
+#   HG_RUNNER=training.full HG_COMMAND=build training/colab/launch.sh hgdata 44.5
+#   HG_RUNNER=training.full_train HG_EXTRA="--run joints-yolo26n-full --units-per-hour 1.76 --batch 64" \
+#     training/colab/launch.sh hgfull-n 44.5 2 1.76
+# With two training sessions under one floor, pass the session's own units/hour as BURN_PER_HOUR: the
+# combined rate would cut the longer run short; each full run is held to its own unit share instead.
 set -euo pipefail
 [ -d "$HOME/bin" ] && PATH="$HOME/bin:$PATH"  # the server keeps colab and a caffeinate shim there
 SESSION="$1"

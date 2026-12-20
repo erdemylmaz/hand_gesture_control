@@ -8,7 +8,8 @@
 # Optional: HG_RUNS (comma list), HG_STOP_GRACE_MIN (default 10), and for other runners
 # HG_RUNNER (module, default training.pilot), HG_COMMAND (default run), HG_EXTRA (more arguments,
 # shell-quoted), e.g. HG_RUNNER=training.full HG_COMMAND=build for the full-v1 data build, or
-# HG_RUNNER=training.full_train HG_EXTRA="--units-per-hour 1.76 --batch 64" for the full training.
+# HG_RUNNER=training.full_train HG_EXTRA="--run joints-yolo26n-full --units-per-hour 1.76 --batch 64"
+# for one of the full training runs.
 # The runner gets HG_DEFER_DONE=1: a runner that knows it ends with state "uploading", and this cell
 # flushes Drive before it marks the state "done" (the watcher stops the VM soon after "done").
 # When the runner is done it waits for the watcher's ack (/content/hg/pulled.ok) or the grace period,
