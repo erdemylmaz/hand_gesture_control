@@ -73,7 +73,7 @@ FORMULA = (
     "overhead = sessions * restore_minutes + cache_minutes + eval_export_minutes + (sessions - 1) * minutes_per_epoch "
     "(one lost epoch for every session after the first); "
     "epochs = min(max_epochs, floor((available - overhead) / (minutes_per_epoch * safety))); "
-    "sessions = ceil(hours / max_session_hours) + session_losses, iterated until stable"
+    "sessions = ceil(hours / max_session_hours) + session_losses, the count that allows the most epochs"
 )
 
 
@@ -88,17 +88,23 @@ def plan_epochs(minutes_per_epoch: float, units_per_hour: float, budget: Mapping
     """Epoch count that fits the training budget (see FORMULA), with every number it used."""
     b = {**DEFAULT_BUDGET, **(budget or {})}
     available = b["train_units"] / units_per_hour * 60
-    sessions = 1 + int(b["session_losses"])
-    for _ in range(20):
+    losses = int(b["session_losses"])
+    best = None
+    # For each session count, the epochs that fit both the budget and the sessions' hours; the best count
+    # wins (fewer sessions on a tie). Taking the best, not the first that fits, keeps the epochs from
+    # dropping when a few more units would need one more session (its restore and lost epoch).
+    for sessions in range(1 + losses, 21 + losses):
         overhead = (sessions * b["restore_minutes"] + b["cache_minutes"] + b["eval_export_minutes"]
                     + (sessions - 1) * minutes_per_epoch)
-        epochs = max(0, math.floor((available - overhead) / (minutes_per_epoch * b["safety"])))
-        epochs = min(epochs, int(b["max_epochs"]))
-        hours = (epochs * minutes_per_epoch * b["safety"] + overhead) / 60
-        needed = max(1, math.ceil(hours / b["max_session_hours"])) + int(b["session_losses"])
-        if needed <= sessions:
-            break
-        sessions = needed
+        by_budget = math.floor((available - overhead) / (minutes_per_epoch * b["safety"]))
+        by_hours = math.floor(((sessions - losses) * b["max_session_hours"] * 60 - overhead) / (minutes_per_epoch * b["safety"]))
+        epochs = max(0, min(by_budget, by_hours, int(b["max_epochs"])))
+        if best is None or epochs > best[0]:
+            best = (epochs, sessions, overhead)
+        if by_budget <= by_hours:
+            break  # the budget binds: more sessions only add overhead
+    epochs, sessions, overhead = best
+    hours = (epochs * minutes_per_epoch * b["safety"] + overhead) / 60
     return {
         "epochs": epochs,
         "fits": epochs >= b["min_epochs"],
@@ -155,6 +161,11 @@ def split_units(total_units: float, runs: Mapping[str, tuple[float, float]], bud
             units = min(units, units_for_epochs(epochs + 1, m, u, b) - 0.1)
         units = math.floor(units * 10) / 10
         plan = plan_epochs(m, u, {**b, "train_units": units})
+        if plan["epochs"] != epochs:  # never hand out a share whose plan differs from the others
+            units = need[name]
+            plan = plan_epochs(m, u, {**b, "train_units": units})
+        if plan["epochs"] != epochs:
+            raise ValueError(f"{name}: {units} units plan {plan['epochs']} epochs, not {epochs}")
         out[name] = {"train_units": units, "minimum_units": need[name], "minutes_per_epoch": m, "units_per_hour": u,
                      "epochs": plan["epochs"], "predicted_units": plan["predicted_units"], "sessions": plan["sessions"]}
     return {"epochs": epochs, "fits": epochs >= b["min_epochs"], "total_units": total_units,
@@ -242,6 +253,18 @@ def expected_epoch_minutes(plan: Mapping | None, rows: list[Mapping]) -> float |
     if last:
         estimates.append(last / 60)
     return max(estimates) if estimates else None
+
+
+def share_update(plan: dict, budget_overrides: list[str] | None, retarget: bool) -> tuple[dict, str | None]:
+    """A resume's `--budget train_units=T`: the share is frozen in the plan, so it changes only together
+    with `--set-epochs` (more epochs need a larger share); otherwise it is ignored and noted."""
+    given = next((float(item.partition("=")[2]) for item in reversed(budget_overrides or []) if item.startswith("train_units=")), None)
+    frozen = (plan.get("budget") or {}).get("train_units")
+    if given is None or given == frozen:
+        return plan, None
+    if retarget:
+        return dict(plan, budget={**(plan.get("budget") or {}), "train_units": given}), f"unit share {frozen} -> {given} (with --set-epochs)"
+    return plan, f"--budget train_units={given} ignored: the plan is frozen at {frozen}; change it together with --set-epochs N"
 
 
 def session_units(entry: Mapping) -> float:
@@ -451,6 +474,10 @@ def run_full(config: dict, args, status: Status) -> dict:
         return previous
     action = decision["action"]
     starting = action == "start"
+    if plan is not None and not args.fresh:
+        plan, note = share_update(plan, args.budget, bool(decision.get("retarget")))
+        if note:
+            status.event("retarget" if decision.get("retarget") else "note", f"{name}: {note}")
     basis = requested if starting and (plan is None or args.fresh) else plan  # the plan this launch follows
     eval_minutes = dt.timedelta(minutes=float(config["budget"].get("eval_export_minutes", 10)))
     limits = {"--deadline": parse_iso(args.deadline), "hard deadline minus evaluation": parse_iso(args.hard_deadline) - eval_minutes}
@@ -511,7 +538,7 @@ def run_full(config: dict, args, status: Status) -> dict:
     epochs = int(decision.get("epochs") or (plan or {}).get("epochs") or done)
     if decision["action"] == "start" and (plan is None or args.fresh):
         plan = dict(requested or {"epochs": epochs, "source": "plan.json"}, epochs=epochs, gpu=gpu_name(), time=iso(now()))
-    elif plan is not None and plan.get("epochs") != epochs and action == "resume":  # not for a late evaluate
+    elif plan is not None and decision.get("retarget") and action == "resume":  # not for a late evaluate
         plan = dict(plan, epochs=epochs, retargeted=iso(now()), retarget_note=decision.get("note"))
     if plan is not None:
         write_json(f"{persist_dir}/plan.json", plan)
@@ -674,7 +701,8 @@ def cmd_check(args) -> None:
         "restore": {k: ctx["restored"].get(k) for k in ("complete", "images", "caches_restored", "train_encode")},
         "warm_start_on_drive": os.path.exists(config["warm_start"]),
         "run": config["run"], "name": ctx["name"], "warm_start": config["warm_start"], "train_units": config["budget"]["train_units"],
-        "spend_on_drive": read_json(f"{ctx['persist_dir']}/spend.json"),
+        "share_used_by_earlier_sessions": (read_json(f"{ctx['persist_dir']}/spend.json") or {}).get("units_used"),
+        "share_frozen_in_plan": ((ctx["plan"] or {}).get("budget") or {}).get("train_units"),
         "decision": ctx["decision"], "plan_on_drive": ctx["plan"], "epochs_done": ctx["epochs_done"],
         "new_plan": {k: v for k, v in (ctx["requested"] or {}).items() if k not in ("formula", "budget")} or None,
     }

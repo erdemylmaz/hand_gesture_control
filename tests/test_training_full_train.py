@@ -270,3 +270,38 @@ def test_watcher_keeps_one_floor_for_two_training_sessions(monkeypatch):
     assert stops == ["hgfull-n", "hgfull-s"]
     assert calls.index(("stop", "hgfull-n")) < calls.index(("stop", "hgfull-s"))
     assert ("pull", "hgfull-n") in calls and not any(kind == "exec" for kind, _ in calls)
+
+
+def test_plan_epochs_never_drop_when_the_share_grows():
+    # one more session (its restore and lost epoch) is used only when it allows more epochs
+    for minutes in (20.0, 60.0, 112.0, 168.0, 300.0):
+        previous = -1
+        for tenth in range(10, 3000, 3):
+            epochs = full_train.plan_epochs(minutes, 1.76, {"train_units": tenth / 10})["epochs"]
+            assert epochs >= previous, (minutes, tenth / 10)
+            previous = epochs
+    plan = full_train.plan_epochs(112.0, 1.76, {"train_units": 44.7})
+    assert plan["epochs"] == 10 and plan["sessions"] == 2
+
+
+def test_split_gives_equal_epochs_over_a_sweep_of_speeds():
+    for minutes in range(20, 201, 7):
+        runs = {"n": (float(minutes), 1.76), "s": (minutes * 1.5, 1.76)}
+        for total in (60, 135, 200):
+            split = full_train.split_units(total, runs, {"restore_minutes": 30.0})
+            if not split["runs"]:
+                continue
+            plans = {name: full_train.plan_epochs(m, u, {"restore_minutes": 30.0, "train_units": split["runs"][name]["train_units"]})
+                     for name, (m, u) in runs.items()}
+            assert {p["epochs"] for p in plans.values()} == {split["epochs"]}, (minutes, total)
+            assert split["assigned_units"] <= total
+
+
+def test_a_resume_changes_the_frozen_share_only_with_set_epochs():
+    plan = {"epochs": 12, "budget": {"train_units": 54.0, "safety": 1.1}}
+    assert full_train.share_update(plan, [], False) == (plan, None)
+    assert full_train.share_update(plan, ["train_units=54"], False) == (plan, None)
+    same, note = full_train.share_update(plan, ["restore_minutes=30", "train_units=60"], False)
+    assert same is plan and "ignored" in note
+    moved, note = full_train.share_update(plan, ["train_units=60"], True)
+    assert moved["budget"] == {"train_units": 60.0, "safety": 1.1} and plan["budget"]["train_units"] == 54.0 and "-> 60.0" in note
