@@ -1,0 +1,84 @@
+{
+ "frames": {
+  "clips": [
+   "20261219-165341_normal_s01"
+  ],
+  "hand_in_frame": true,
+  "measured": 300,
+  "run_length": 30,
+  "runs": 12,
+  "source": "clips",
+  "warmup": 30
+ },
+ "import_note": "first import of src.vision.backends (and its model libraries) in this process; load_ms is create_backend() after that import",
+ "import_s": 0.963,
+ "machine": {
+  "cpu": "Apple M5",
+  "cpu_count": 10,
+  "machine": "arm64",
+  "memory_gb": 32.0,
+  "packages": {
+   "mediapipe": "1.2.0",
+   "numpy": "2.5.4",
+   "onnxruntime": "1.32.0",
+   "opencv-python": "5.0.0.93"
+  },
+  "platform": "macOS-27.0-arm64-arm-64bit",
+  "power": "AC",
+  "python": "3.12.14",
+  "thread_env": {}
+ },
+ "meta": {
+  "app": {
+   "commit": "c5236426c74e6d480589174f17c2c5fea31baf70",
+   "dirty": true
+  },
+  "backend": "gestures-hagrid-yolov10n",
+  "backend_kind": "gestures",
+  "backend_label": "YOLOv10n gestures (HaGRID authors' reference)",
+  "benchmark": "speed",
+  "model_bytes": 9404145,
+  "model_file": "gestures-hagrid-yolov10n.onnx",
+  "model_sha256": "50540005a6176dd8",
+  "result_version": 1,
+  "run_at": "2026-12-20T20:23:31+03:00"
+ },
+ "options": {
+  "class_labels": true,
+  "conf": 0.25,
+  "imgsz": null,
+  "input_hw": null,
+  "iou": 0.7,
+  "max_hands": 1,
+  "provider": "cpu",
+  "threads": 0
+ },
+ "provider": "cpu",
+ "provider_note": "ONNX backends: onnxruntime provider and intra-op threads from models/backends.json (threads 0 lets onnxruntime decide); MediaPipe's HandDetector has no such option and runs its CPU delegate",
+ "sizes": [
+  {
+   "backend_info": null,
+   "cold_start_ms": 66.105,
+   "first_in_process": false,
+   "first_inference_ms": 20.13,
+   "fps_from_mean": 44.32,
+   "fps_from_p50": 56.13,
+   "frames_measured": 300,
+   "hand_found_rate": 1.0,
+   "latency_ms": {
+    "count": 300,
+    "max": 242.686,
+    "mean": 22.561,
+    "p50": 17.817,
+    "p95": 45.02,
+    "p99": 100.861
+   },
+   "load_ms": 45.975,
+   "size": [
+    640,
+    480
+   ]
+  }
+ ],
+ "threads": 0
+}

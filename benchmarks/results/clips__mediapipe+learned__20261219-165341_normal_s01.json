@@ -1,0 +1,1968 @@
+{
+ "counts": {
+  "actions": {
+   "pose:FIST": {
+    "event": "clutch",
+    "extra": 1,
+    "hits": 1,
+    "latencies_s": [
+     0.871
+    ],
+    "pass": "mouse",
+    "segments": 3
+   },
+   "pose:MIDDLE_PINCH": {
+    "event": "right_press",
+    "extra": 0,
+    "hits": 3,
+    "latencies_s": [
+     0.935,
+     0.7,
+     0.972
+    ],
+    "pass": "mouse",
+    "segments": 3
+   },
+   "pose:OPEN_PALM": {
+    "event": "swipe_armed",
+    "extra": 0,
+    "hits": 3,
+    "latencies_s": [
+     0.996,
+     1.106,
+     0.934
+    ],
+    "pass": "media",
+    "segments": 3
+   },
+   "pose:PINCH": {
+    "event": "left_press",
+    "extra": 0,
+    "hits": 3,
+    "latencies_s": [
+     0.337,
+     1.459,
+     0.928
+    ],
+    "pass": "mouse",
+    "segments": 3
+   },
+   "pose:THREE_FINGER": {
+    "event": "mode_switch",
+    "extra": 0,
+    "hits": 3,
+    "latencies_s": [
+     1.096,
+     1.139,
+     1.228
+    ],
+    "pass": "mouse",
+    "segments": 3
+   },
+   "pose:THUMBS_UP": {
+    "event": "play_pause",
+    "extra": 0,
+    "hits": 3,
+    "latencies_s": [
+     0.796,
+     0.935,
+     1.536
+    ],
+    "pass": "media",
+    "segments": 3
+   },
+   "pose:TWO_FINGER": {
+    "event": "scroll",
+    "extra": 1,
+    "hits": 3,
+    "latencies_s": [
+     -1.3,
+     0.736,
+     0.698
+    ],
+    "pass": "mouse",
+    "segments": 3
+   },
+   "swipe:DOWN": {
+    "event": "volume_down",
+    "extra": 0,
+    "hits": 2,
+    "latencies_s": [
+     2.234,
+     1.967
+    ],
+    "pass": "media",
+    "segments": 3
+   },
+   "swipe:LEFT": {
+    "event": "prev_track",
+    "extra": 0,
+    "hits": 1,
+    "latencies_s": [
+     1.967
+    ],
+    "pass": "media",
+    "segments": 3
+   },
+   "swipe:RIGHT": {
+    "event": "next_track",
+    "extra": 0,
+    "hits": 2,
+    "latencies_s": [
+     2.0,
+     1.805
+    ],
+    "pass": "media",
+    "segments": 3
+   },
+   "swipe:UP": {
+    "event": "volume_up",
+    "extra": 0,
+    "hits": 2,
+    "latencies_s": [
+     1.227,
+     1.801
+    ],
+    "pass": "media",
+    "segments": 3
+   }
+  },
+  "frames": 14339,
+  "hand": {
+   "by_kind": {
+    "pose": {
+     "found": 1931,
+     "frames": 1931
+    },
+    "swipe": {
+     "found": 967,
+     "frames": 967
+    },
+    "two_hands": {
+     "found": 161,
+     "frames": 161
+    }
+   },
+   "dropouts": 0,
+   "found": 3059,
+   "frames": 3059,
+   "seconds": 101.945
+  },
+  "pose": {
+   "confusion": {
+    "FIST": {
+     "FIST": 11,
+     "POINTING": 71,
+     "UNKNOWN": 160
+    },
+    "MIDDLE_PINCH": {
+     "MIDDLE_PINCH": 234,
+     "UNKNOWN": 9
+    },
+    "OPEN_PALM": {
+     "OPEN_PALM": 242
+    },
+    "PINCH": {
+     "PINCH": 217,
+     "UNKNOWN": 25
+    },
+    "POINTING": {
+     "MIDDLE_PINCH": 5,
+     "POINTING": 234
+    },
+    "THREE_FINGER": {
+     "THREE_FINGER": 232
+    },
+    "THUMBS_UP": {
+     "THUMBS_UP": 206,
+     "UNKNOWN": 35
+    },
+    "TWO_FINGER": {
+     "TWO_FINGER": 241
+    }
+   },
+   "correct": 1617,
+   "frames": 1922,
+   "frames_with_hand": 1922,
+   "masked": 9
+  },
+  "rest": {
+   "frames": 622,
+   "with_hand": 0
+  },
+  "spans": {
+   "idle_s": 184.07,
+   "task_s": 609.416,
+   "unscored_s": 121.556
+  },
+  "two_hands": {
+   "found_two": 0,
+   "frames": 161
+  },
+  "unintended": {
+   "media": {
+    "idle": {
+     "by_event": {},
+     "by_segment": {},
+     "count": 0
+    },
+    "task": {
+     "by_event": {
+      "volume_down": 1
+     },
+     "count": 1
+    },
+    "unscored": 1
+   },
+   "mouse": {
+    "idle": {
+     "by_event": {
+      "left_press": 6,
+      "right_press": 1
+     },
+     "by_segment": {
+      "distractor:drink": 4,
+      "distractor:scratch_head": 1,
+      "distractor:touch_face": 1,
+      "rest:hands_out_of_view": 1
+     },
+     "count": 7
+    },
+    "task": {
+     "by_event": {
+      "left_press": 6,
+      "right_press": 3
+     },
+     "count": 9
+    },
+    "unscored": 4
+   }
+  }
+ },
+ "meta": {
+  "app": {
+   "commit": "c5236426c74e6d480589174f17c2c5fea31baf70",
+   "dirty": false,
+   "hand_loss_timeout_s": 0.2
+  },
+  "backend": "mediapipe",
+  "backend_kind": "api",
+  "backend_label": "MediaPipe (API)",
+  "benchmark": "clips",
+  "classifier": "learned",
+  "clip_id": "20261219-165341_normal_s01",
+  "condition": "normal",
+  "duration_s": 915.009,
+  "frames": 14339,
+  "hand": "right",
+  "height": 480,
+  "labels_sha256": "3e395bd0f9788a96",
+  "measured_fps": 15.67,
+  "mirrored": true,
+  "model_bytes": 7819105,
+  "model_file": "hand_landmarker.task",
+  "model_sha256": "fbc2a30080c3c557",
+  "params": {
+   "latency_warmup_frames": 10,
+   "passes": {
+    "media": "media",
+    "mouse": "mouse"
+   },
+   "pose_mask_frames_after_mode_switch": 3,
+   "pose_pass": "media",
+   "settle_s": 0.8
+  },
+  "protocol": "clips-v2",
+  "result_version": 1,
+  "seed": 1,
+  "subject": "s01",
+  "variant": "mediapipe+learned",
+  "video_sha256": "e6cc9a95215c68e1",
+  "width": 640
+ },
+ "segments": [
+  {
+   "found": 0,
+   "hit": null,
+   "index": 0,
+   "intended": null,
+   "kind": "rest",
+   "latency_s": null,
+   "scored_frames": 156,
+   "target": "hands_out_of_view",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 1,
+   "intended": "mode_switch",
+   "kind": "pose",
+   "latency_s": 1.096,
+   "scored_frames": 80,
+   "target": "THREE_FINGER",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "right_press"
+    ]
+   }
+  },
+  {
+   "found": 81,
+   "hit": false,
+   "index": 2,
+   "intended": "volume_down",
+   "kind": "swipe",
+   "latency_s": null,
+   "scored_frames": 81,
+   "target": "DOWN",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 79,
+   "hit": null,
+   "index": 3,
+   "intended": null,
+   "kind": "pose",
+   "latency_s": null,
+   "scored_frames": 79,
+   "target": "POINTING",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": false,
+   "index": 4,
+   "intended": "prev_track",
+   "kind": "swipe",
+   "latency_s": null,
+   "scored_frames": 81,
+   "target": "LEFT",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 0,
+   "hit": null,
+   "index": 5,
+   "intended": null,
+   "kind": "rest",
+   "latency_s": null,
+   "scored_frames": 154,
+   "target": "hands_out_of_view",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 6,
+   "intended": "swipe_armed",
+   "kind": "pose",
+   "latency_s": 0.996,
+   "scored_frames": 80,
+   "target": "OPEN_PALM",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 7,
+   "intended": "play_pause",
+   "kind": "pose",
+   "latency_s": 0.796,
+   "scored_frames": 81,
+   "target": "THUMBS_UP",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": false,
+   "index": 8,
+   "intended": "clutch",
+   "kind": "pose",
+   "latency_s": null,
+   "scored_frames": 81,
+   "target": "FIST",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 0,
+   "hit": null,
+   "index": 9,
+   "intended": null,
+   "kind": "rest",
+   "latency_s": null,
+   "scored_frames": 156,
+   "target": "hands_out_of_view",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 10,
+   "intended": "volume_up",
+   "kind": "swipe",
+   "latency_s": 1.227,
+   "scored_frames": 80,
+   "target": "UP",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 11,
+   "intended": "scroll",
+   "kind": "pose",
+   "latency_s": -1.3,
+   "scored_frames": 80,
+   "target": "TWO_FINGER",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "right_press"
+    ]
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 12,
+   "intended": "left_press",
+   "kind": "pose",
+   "latency_s": 0.337,
+   "scored_frames": 81,
+   "target": "PINCH",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": false,
+   "index": 13,
+   "intended": "next_track",
+   "kind": "swipe",
+   "latency_s": null,
+   "scored_frames": 81,
+   "target": "RIGHT",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 125,
+   "hit": null,
+   "index": 14,
+   "intended": null,
+   "kind": "distractor",
+   "latency_s": null,
+   "scored_frames": 125,
+   "target": "drink",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press",
+     "right_press",
+     "left_press",
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 15,
+   "intended": "right_press",
+   "kind": "pose",
+   "latency_s": 0.935,
+   "scored_frames": 81,
+   "target": "MIDDLE_PINCH",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 80,
+   "hit": null,
+   "index": 16,
+   "intended": null,
+   "kind": "two_hands",
+   "latency_s": null,
+   "scored_frames": 80,
+   "target": "both_open_palms",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 81,
+   "hit": false,
+   "index": 17,
+   "intended": "prev_track",
+   "kind": "swipe",
+   "latency_s": null,
+   "scored_frames": 81,
+   "target": "LEFT",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 18,
+   "intended": "volume_down",
+   "kind": "swipe",
+   "latency_s": 2.234,
+   "scored_frames": 81,
+   "target": "DOWN",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 0,
+   "hit": null,
+   "index": 19,
+   "intended": null,
+   "kind": "rest",
+   "latency_s": null,
+   "scored_frames": 156,
+   "target": "hands_out_of_view",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 20,
+   "intended": "scroll",
+   "kind": "pose",
+   "latency_s": 0.736,
+   "scored_frames": 81,
+   "target": "TWO_FINGER",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 21,
+   "intended": "left_press",
+   "kind": "pose",
+   "latency_s": 1.459,
+   "scored_frames": 81,
+   "target": "PINCH",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 22,
+   "intended": "right_press",
+   "kind": "pose",
+   "latency_s": 0.7,
+   "scored_frames": 81,
+   "target": "MIDDLE_PINCH",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 81,
+   "hit": false,
+   "index": 23,
+   "intended": "clutch",
+   "kind": "pose",
+   "latency_s": null,
+   "scored_frames": 81,
+   "target": "FIST",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 0,
+   "hit": null,
+   "index": 24,
+   "intended": null,
+   "kind": "distractor",
+   "latency_s": null,
+   "scored_frames": 125,
+   "target": "type",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 25,
+   "intended": "swipe_armed",
+   "kind": "pose",
+   "latency_s": 1.106,
+   "scored_frames": 81,
+   "target": "OPEN_PALM",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": false,
+   "index": 26,
+   "intended": "volume_up",
+   "kind": "swipe",
+   "latency_s": null,
+   "scored_frames": 80,
+   "target": "UP",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 27,
+   "intended": "next_track",
+   "kind": "swipe",
+   "latency_s": 2.0,
+   "scored_frames": 80,
+   "target": "RIGHT",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 28,
+   "intended": "play_pause",
+   "kind": "pose",
+   "latency_s": 0.935,
+   "scored_frames": 80,
+   "target": "THUMBS_UP",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 125,
+   "hit": null,
+   "index": 29,
+   "intended": null,
+   "kind": "distractor",
+   "latency_s": null,
+   "scored_frames": 125,
+   "target": "touch_face",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 80,
+   "hit": null,
+   "index": 30,
+   "intended": null,
+   "kind": "pose",
+   "latency_s": null,
+   "scored_frames": 80,
+   "target": "POINTING",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 31,
+   "intended": "mode_switch",
+   "kind": "pose",
+   "latency_s": 1.139,
+   "scored_frames": 80,
+   "target": "THREE_FINGER",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": null,
+   "index": 32,
+   "intended": null,
+   "kind": "two_hands",
+   "latency_s": null,
+   "scored_frames": 81,
+   "target": "both_open_palms",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 33,
+   "intended": "scroll",
+   "kind": "pose",
+   "latency_s": 0.698,
+   "scored_frames": 80,
+   "target": "TWO_FINGER",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 126,
+   "hit": null,
+   "index": 34,
+   "intended": null,
+   "kind": "distractor",
+   "latency_s": null,
+   "scored_frames": 126,
+   "target": "wave",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 35,
+   "intended": "mode_switch",
+   "kind": "pose",
+   "latency_s": 1.228,
+   "scored_frames": 81,
+   "target": "THREE_FINGER",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 36,
+   "intended": "right_press",
+   "kind": "pose",
+   "latency_s": 0.972,
+   "scored_frames": 81,
+   "target": "MIDDLE_PINCH",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 37,
+   "intended": "play_pause",
+   "kind": "pose",
+   "latency_s": 1.536,
+   "scored_frames": 80,
+   "target": "THUMBS_UP",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 38,
+   "intended": "left_press",
+   "kind": "pose",
+   "latency_s": 0.928,
+   "scored_frames": 80,
+   "target": "PINCH",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 95,
+   "hit": null,
+   "index": 39,
+   "intended": null,
+   "kind": "distractor",
+   "latency_s": null,
+   "scored_frames": 126,
+   "target": "scratch_head",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 40,
+   "intended": "volume_down",
+   "kind": "swipe",
+   "latency_s": 1.967,
+   "scored_frames": 80,
+   "target": "DOWN",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 41,
+   "intended": "clutch",
+   "kind": "pose",
+   "latency_s": 0.871,
+   "scored_frames": 80,
+   "target": "FIST",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": true,
+   "index": 42,
+   "intended": "prev_track",
+   "kind": "swipe",
+   "latency_s": 1.967,
+   "scored_frames": 80,
+   "target": "LEFT",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 94,
+   "hit": null,
+   "index": 43,
+   "intended": null,
+   "kind": "distractor",
+   "latency_s": null,
+   "scored_frames": 126,
+   "target": "phone",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 44,
+   "intended": "next_track",
+   "kind": "swipe",
+   "latency_s": 1.805,
+   "scored_frames": 81,
+   "target": "RIGHT",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 45,
+   "intended": "volume_up",
+   "kind": "swipe",
+   "latency_s": 1.801,
+   "scored_frames": 81,
+   "target": "UP",
+   "unintended": {
+    "media": [
+     "volume_down"
+    ],
+    "mouse": []
+   }
+  },
+  {
+   "found": 80,
+   "hit": null,
+   "index": 46,
+   "intended": null,
+   "kind": "pose",
+   "latency_s": null,
+   "scored_frames": 80,
+   "target": "POINTING",
+   "unintended": {
+    "media": [],
+    "mouse": [
+     "right_press",
+     "left_press"
+    ]
+   }
+  },
+  {
+   "found": 81,
+   "hit": true,
+   "index": 47,
+   "intended": "swipe_armed",
+   "kind": "pose",
+   "latency_s": 0.934,
+   "scored_frames": 81,
+   "target": "OPEN_PALM",
+   "unintended": {
+    "media": [],
+    "mouse": []
+   }
+  }
+ ],
+ "summary": {
+  "action_extra": 2,
+  "action_hit_rate": 0.787879,
+  "action_hits": 26,
+  "action_segments": 33,
+  "dropouts": 0,
+  "dropouts_per_min": 0.0,
+  "hand_found_rate": 1.0,
+  "hand_found_rate_by_kind": {
+   "pose": 1.0,
+   "swipe": 1.0,
+   "two_hands": 1.0
+  },
+  "median_latency_s": 1.046,
+  "per_action": {
+   "pose:FIST": {
+    "event": "clutch",
+    "extra": 1,
+    "hit_rate": 0.333333,
+    "hits": 1,
+    "median_latency_s": 0.871,
+    "segments": 3
+   },
+   "pose:MIDDLE_PINCH": {
+    "event": "right_press",
+    "extra": 0,
+    "hit_rate": 1.0,
+    "hits": 3,
+    "median_latency_s": 0.935,
+    "segments": 3
+   },
+   "pose:OPEN_PALM": {
+    "event": "swipe_armed",
+    "extra": 0,
+    "hit_rate": 1.0,
+    "hits": 3,
+    "median_latency_s": 0.996,
+    "segments": 3
+   },
+   "pose:PINCH": {
+    "event": "left_press",
+    "extra": 0,
+    "hit_rate": 1.0,
+    "hits": 3,
+    "median_latency_s": 0.928,
+    "segments": 3
+   },
+   "pose:THREE_FINGER": {
+    "event": "mode_switch",
+    "extra": 0,
+    "hit_rate": 1.0,
+    "hits": 3,
+    "median_latency_s": 1.139,
+    "segments": 3
+   },
+   "pose:THUMBS_UP": {
+    "event": "play_pause",
+    "extra": 0,
+    "hit_rate": 1.0,
+    "hits": 3,
+    "median_latency_s": 0.935,
+    "segments": 3
+   },
+   "pose:TWO_FINGER": {
+    "event": "scroll",
+    "extra": 1,
+    "hit_rate": 1.0,
+    "hits": 3,
+    "median_latency_s": 0.698,
+    "segments": 3
+   },
+   "swipe:DOWN": {
+    "event": "volume_down",
+    "extra": 0,
+    "hit_rate": 0.666667,
+    "hits": 2,
+    "median_latency_s": 2.1005,
+    "segments": 3
+   },
+   "swipe:LEFT": {
+    "event": "prev_track",
+    "extra": 0,
+    "hit_rate": 0.333333,
+    "hits": 1,
+    "median_latency_s": 1.967,
+    "segments": 3
+   },
+   "swipe:RIGHT": {
+    "event": "next_track",
+    "extra": 0,
+    "hit_rate": 0.666667,
+    "hits": 2,
+    "median_latency_s": 1.9025,
+    "segments": 3
+   },
+   "swipe:UP": {
+    "event": "volume_up",
+    "extra": 0,
+    "hit_rate": 0.666667,
+    "hits": 2,
+    "median_latency_s": 1.514,
+    "segments": 3
+   }
+  },
+  "per_pose_accuracy": {
+   "FIST": 0.045455,
+   "MIDDLE_PINCH": 0.962963,
+   "OPEN_PALM": 1.0,
+   "PINCH": 0.896694,
+   "POINTING": 0.979079,
+   "THREE_FINGER": 1.0,
+   "THUMBS_UP": 0.854772,
+   "TWO_FINGER": 1.0
+  },
+  "pose_accuracy": 0.841311,
+  "pose_accuracy_with_hand": 0.841311,
+  "rest_false_hand_rate": 0.0,
+  "two_hands_rate": 0.0,
+  "unintended_media": {
+   "idle": 0,
+   "idle_per_min": 0.0,
+   "total": 1,
+   "total_per_min": 0.075616,
+   "wrong_in_task": 1,
+   "wrong_in_task_per_min": 0.098455
+  },
+  "unintended_mouse": {
+   "idle": 7,
+   "idle_per_min": 2.281741,
+   "total": 16,
+   "total_per_min": 1.209851,
+   "wrong_in_task": 9,
+   "wrong_in_task_per_min": 0.886094
+  }
+ },
+ "timing": {
+  "app_ms": {
+   "media": {
+    "count": 14329,
+    "max": 1.139,
+    "mean": 0.044,
+    "p50": 0.001,
+    "p95": 0.112,
+    "p99": 0.207
+   },
+   "mouse": {
+    "count": 14329,
+    "max": 23.307,
+    "mean": 0.05,
+    "p50": 0.001,
+    "p95": 0.13,
+    "p99": 0.236
+   }
+  },
+  "inference_fps_from_mean": 177.43,
+  "inference_histogram_0.1ms": {
+   "100": 31,
+   "101": 28,
+   "102": 26,
+   "103": 24,
+   "104": 25,
+   "105": 26,
+   "106": 18,
+   "1068": 1,
+   "107": 23,
+   "108": 15,
+   "109": 14,
+   "110": 22,
+   "111": 22,
+   "112": 21,
+   "113": 19,
+   "1130": 1,
+   "114": 21,
+   "115": 27,
+   "116": 16,
+   "117": 14,
+   "118": 15,
+   "119": 12,
+   "120": 12,
+   "121": 12,
+   "122": 13,
+   "123": 11,
+   "124": 15,
+   "125": 10,
+   "126": 13,
+   "127": 16,
+   "128": 12,
+   "129": 13,
+   "130": 11,
+   "1301": 1,
+   "131": 8,
+   "132": 6,
+   "133": 15,
+   "134": 7,
+   "135": 7,
+   "136": 12,
+   "137": 11,
+   "138": 9,
+   "139": 7,
+   "140": 9,
+   "141": 5,
+   "142": 8,
+   "143": 11,
+   "144": 9,
+   "145": 7,
+   "146": 6,
+   "147": 3,
+   "148": 6,
+   "149": 6,
+   "150": 7,
+   "151": 4,
+   "152": 4,
+   "153": 5,
+   "154": 6,
+   "155": 6,
+   "156": 6,
+   "157": 5,
+   "158": 6,
+   "159": 5,
+   "160": 1,
+   "161": 2,
+   "162": 2,
+   "163": 6,
+   "164": 5,
+   "165": 7,
+   "166": 3,
+   "167": 5,
+   "168": 5,
+   "169": 4,
+   "170": 5,
+   "171": 9,
+   "172": 1,
+   "174": 1,
+   "175": 3,
+   "176": 1,
+   "177": 2,
+   "178": 1,
+   "179": 1,
+   "180": 5,
+   "181": 4,
+   "182": 6,
+   "184": 5,
+   "185": 3,
+   "186": 1,
+   "187": 2,
+   "188": 1,
+   "1882": 1,
+   "189": 1,
+   "191": 1,
+   "192": 3,
+   "194": 1,
+   "195": 1,
+   "196": 3,
+   "197": 2,
+   "198": 1,
+   "200": 1,
+   "201": 1,
+   "202": 3,
+   "204": 3,
+   "205": 1,
+   "206": 1,
+   "207": 1,
+   "208": 2,
+   "209": 1,
+   "210": 1,
+   "211": 2,
+   "213": 2,
+   "215": 3,
+   "216": 1,
+   "219": 2,
+   "220": 1,
+   "221": 3,
+   "225": 3,
+   "227": 2,
+   "228": 1,
+   "229": 3,
+   "230": 1,
+   "232": 1,
+   "233": 1,
+   "238": 1,
+   "242": 1,
+   "244": 1,
+   "246": 1,
+   "247": 4,
+   "25": 62,
+   "253": 2,
+   "258": 1,
+   "26": 917,
+   "264": 2,
+   "267": 1,
+   "268": 1,
+   "269": 1,
+   "27": 813,
+   "270": 1,
+   "272": 1,
+   "274": 2,
+   "279": 1,
+   "28": 577,
+   "282": 2,
+   "284": 2,
+   "286": 1,
+   "287": 1,
+   "288": 1,
+   "289": 1,
+   "29": 435,
+   "299": 1,
+   "30": 403,
+   "300": 1,
+   "301": 1,
+   "306": 1,
+   "31": 350,
+   "314": 1,
+   "317": 1,
+   "32": 311,
+   "324": 1,
+   "328": 2,
+   "33": 226,
+   "331": 1,
+   "34": 157,
+   "342": 1,
+   "35": 133,
+   "36": 122,
+   "37": 100,
+   "372": 1,
+   "38": 85,
+   "387": 1,
+   "39": 64,
+   "392": 1,
+   "397": 1,
+   "40": 64,
+   "400": 2,
+   "402": 1,
+   "41": 68,
+   "415": 1,
+   "417": 1,
+   "42": 46,
+   "421": 1,
+   "43": 51,
+   "433": 1,
+   "435": 1,
+   "44": 43,
+   "45": 36,
+   "46": 46,
+   "466": 1,
+   "469": 1,
+   "47": 36,
+   "48": 36,
+   "483": 1,
+   "49": 171,
+   "493": 1,
+   "50": 834,
+   "51": 879,
+   "512": 1,
+   "52": 613,
+   "524": 1,
+   "525": 1,
+   "53": 497,
+   "54": 470,
+   "55": 417,
+   "551": 1,
+   "56": 398,
+   "561": 1,
+   "57": 354,
+   "58": 281,
+   "59": 262,
+   "60": 260,
+   "61": 221,
+   "616": 1,
+   "62": 199,
+   "63": 168,
+   "64": 149,
+   "65": 132,
+   "66": 105,
+   "67": 82,
+   "68": 94,
+   "69": 83,
+   "70": 72,
+   "71": 78,
+   "72": 62,
+   "73": 71,
+   "74": 61,
+   "75": 72,
+   "76": 95,
+   "77": 77,
+   "78": 61,
+   "79": 59,
+   "80": 65,
+   "81": 48,
+   "82": 44,
+   "83": 46,
+   "833": 1,
+   "84": 50,
+   "85": 63,
+   "86": 39,
+   "869": 1,
+   "87": 49,
+   "88": 40,
+   "89": 35,
+   "90": 28,
+   "91": 46,
+   "92": 28,
+   "93": 30,
+   "94": 23,
+   "95": 35,
+   "96": 34,
+   "97": 35,
+   "98": 27,
+   "984": 1,
+   "99": 29
+  },
+  "inference_ms": {
+   "count": 14329,
+   "max": 188.254,
+   "mean": 5.636,
+   "p50": 5.213,
+   "p95": 11.125,
+   "p99": 18.139
+  },
+  "load_ms": 156.636,
+  "machine": {
+   "cpu": "Apple M5",
+   "cpu_count": 10,
+   "machine": "arm64",
+   "memory_gb": 32.0,
+   "packages": {
+    "mediapipe": "1.2.0",
+    "numpy": "2.5.4",
+    "onnxruntime": "1.32.0",
+    "opencv-python": "5.0.0.93"
+   },
+   "platform": "macOS-27.0-arm64-arm-64bit",
+   "power": "AC",
+   "python": "3.12.14",
+   "thread_env": {}
+  },
+  "note": "wall-clock times; they vary between runs and machines",
+  "run_at": "2026-12-20T19:14:04+03:00",
+  "tick_fps_from_mean": {
+   "media": 176.06,
+   "mouse": 175.87
+  },
+  "tick_histogram_0.1ms": {
+   "media": {
+    "100": 30,
+    "101": 31,
+    "102": 26,
+    "103": 22,
+    "104": 26,
+    "105": 28,
+    "106": 18,
+    "1068": 1,
+    "107": 21,
+    "108": 18,
+    "109": 13,
+    "110": 21,
+    "111": 23,
+    "112": 21,
+    "113": 20,
+    "1130": 1,
+    "114": 19,
+    "115": 26,
+    "116": 19,
+    "117": 13,
+    "118": 15,
+    "119": 12,
+    "120": 13,
+    "121": 12,
+    "122": 15,
+    "123": 10,
+    "124": 14,
+    "125": 7,
+    "126": 15,
+    "127": 17,
+    "128": 9,
+    "129": 16,
+    "130": 13,
+    "1301": 1,
+    "131": 6,
+    "132": 6,
+    "133": 16,
+    "134": 7,
+    "135": 8,
+    "136": 12,
+    "137": 9,
+    "138": 10,
+    "139": 8,
+    "140": 8,
+    "141": 6,
+    "142": 7,
+    "143": 11,
+    "144": 7,
+    "145": 9,
+    "146": 6,
+    "147": 4,
+    "148": 6,
+    "149": 5,
+    "150": 6,
+    "151": 6,
+    "152": 3,
+    "153": 6,
+    "154": 6,
+    "155": 5,
+    "156": 5,
+    "157": 4,
+    "158": 6,
+    "159": 7,
+    "160": 2,
+    "161": 2,
+    "162": 2,
+    "163": 4,
+    "164": 6,
+    "165": 8,
+    "166": 2,
+    "167": 3,
+    "168": 8,
+    "169": 4,
+    "170": 3,
+    "171": 10,
+    "172": 2,
+    "174": 1,
+    "175": 3,
+    "176": 1,
+    "177": 1,
+    "178": 2,
+    "179": 1,
+    "180": 5,
+    "181": 4,
+    "182": 4,
+    "183": 1,
+    "184": 5,
+    "185": 4,
+    "186": 1,
+    "187": 2,
+    "188": 1,
+    "1882": 1,
+    "189": 1,
+    "191": 1,
+    "192": 3,
+    "194": 1,
+    "195": 1,
+    "196": 1,
+    "197": 4,
+    "198": 1,
+    "200": 1,
+    "201": 1,
+    "202": 1,
+    "203": 2,
+    "204": 2,
+    "205": 1,
+    "206": 2,
+    "207": 1,
+    "208": 2,
+    "210": 2,
+    "211": 2,
+    "214": 2,
+    "215": 3,
+    "216": 1,
+    "219": 1,
+    "220": 2,
+    "221": 2,
+    "222": 1,
+    "225": 2,
+    "226": 1,
+    "227": 1,
+    "228": 2,
+    "229": 2,
+    "230": 2,
+    "232": 1,
+    "233": 1,
+    "238": 1,
+    "244": 1,
+    "245": 1,
+    "246": 1,
+    "247": 4,
+    "253": 1,
+    "254": 1,
+    "258": 1,
+    "26": 156,
+    "264": 2,
+    "267": 1,
+    "269": 2,
+    "27": 847,
+    "270": 1,
+    "272": 1,
+    "274": 2,
+    "279": 1,
+    "28": 762,
+    "282": 1,
+    "283": 1,
+    "284": 1,
+    "286": 1,
+    "287": 1,
+    "288": 2,
+    "29": 604,
+    "290": 1,
+    "299": 1,
+    "30": 435,
+    "301": 2,
+    "307": 1,
+    "31": 396,
+    "315": 1,
+    "317": 1,
+    "32": 356,
+    "324": 1,
+    "328": 2,
+    "33": 312,
+    "331": 1,
+    "34": 224,
+    "342": 1,
+    "35": 148,
+    "36": 145,
+    "37": 117,
+    "372": 1,
+    "38": 101,
+    "387": 1,
+    "39": 93,
+    "392": 1,
+    "398": 1,
+    "40": 62,
+    "400": 1,
+    "401": 1,
+    "402": 1,
+    "41": 60,
+    "415": 1,
+    "418": 1,
+    "42": 70,
+    "421": 1,
+    "43": 47,
+    "433": 1,
+    "435": 1,
+    "44": 51,
+    "45": 41,
+    "46": 37,
+    "466": 1,
+    "47": 44,
+    "470": 1,
+    "48": 38,
+    "483": 1,
+    "49": 160,
+    "493": 1,
+    "50": 833,
+    "51": 892,
+    "512": 1,
+    "52": 606,
+    "524": 1,
+    "525": 1,
+    "53": 514,
+    "54": 467,
+    "55": 422,
+    "551": 1,
+    "56": 382,
+    "561": 1,
+    "57": 363,
+    "58": 287,
+    "59": 258,
+    "60": 261,
+    "61": 225,
+    "617": 1,
+    "62": 203,
+    "63": 163,
+    "64": 153,
+    "65": 130,
+    "66": 109,
+    "67": 79,
+    "68": 98,
+    "69": 81,
+    "70": 73,
+    "71": 79,
+    "72": 62,
+    "73": 66,
+    "74": 68,
+    "75": 69,
+    "76": 95,
+    "77": 70,
+    "78": 64,
+    "79": 57,
+    "80": 65,
+    "81": 55,
+    "82": 48,
+    "83": 44,
+    "833": 1,
+    "84": 52,
+    "85": 53,
+    "86": 52,
+    "869": 1,
+    "87": 40,
+    "88": 44,
+    "89": 39,
+    "90": 29,
+    "91": 37,
+    "92": 35,
+    "93": 34,
+    "94": 23,
+    "95": 29,
+    "96": 36,
+    "97": 35,
+    "98": 33,
+    "984": 1,
+    "99": 28
+   },
+   "mouse": {
+    "100": 28,
+    "101": 31,
+    "102": 25,
+    "103": 24,
+    "104": 26,
+    "105": 27,
+    "106": 16,
+    "1068": 1,
+    "107": 21,
+    "108": 20,
+    "109": 13,
+    "110": 21,
+    "111": 24,
+    "112": 19,
+    "113": 20,
+    "1130": 1,
+    "114": 19,
+    "115": 27,
+    "116": 18,
+    "117": 15,
+    "118": 14,
+    "119": 13,
+    "120": 12,
+    "121": 13,
+    "122": 15,
+    "123": 10,
+    "124": 14,
+    "125": 7,
+    "126": 14,
+    "127": 18,
+    "128": 9,
+    "129": 16,
+    "130": 13,
+    "1301": 1,
+    "131": 6,
+    "132": 6,
+    "133": 17,
+    "134": 7,
+    "135": 7,
+    "136": 12,
+    "137": 10,
+    "138": 10,
+    "139": 8,
+    "140": 8,
+    "141": 6,
+    "142": 7,
+    "143": 11,
+    "144": 8,
+    "145": 8,
+    "146": 6,
+    "147": 3,
+    "148": 7,
+    "149": 5,
+    "150": 5,
+    "151": 7,
+    "152": 3,
+    "153": 6,
+    "154": 6,
+    "155": 5,
+    "156": 5,
+    "157": 4,
+    "158": 6,
+    "159": 7,
+    "160": 1,
+    "161": 3,
+    "162": 2,
+    "163": 4,
+    "164": 6,
+    "165": 8,
+    "166": 2,
+    "167": 4,
+    "168": 7,
+    "169": 4,
+    "170": 3,
+    "171": 10,
+    "172": 2,
+    "174": 1,
+    "175": 3,
+    "176": 1,
+    "177": 1,
+    "178": 2,
+    "179": 1,
+    "180": 5,
+    "181": 4,
+    "182": 4,
+    "183": 1,
+    "184": 5,
+    "185": 4,
+    "186": 1,
+    "187": 2,
+    "188": 1,
+    "1882": 1,
+    "189": 1,
+    "191": 1,
+    "192": 3,
+    "194": 1,
+    "195": 1,
+    "196": 1,
+    "197": 4,
+    "198": 1,
+    "200": 1,
+    "201": 1,
+    "202": 2,
+    "203": 1,
+    "204": 2,
+    "205": 1,
+    "206": 1,
+    "207": 2,
+    "208": 2,
+    "210": 2,
+    "211": 2,
+    "214": 2,
+    "215": 3,
+    "216": 1,
+    "219": 1,
+    "220": 2,
+    "221": 2,
+    "222": 1,
+    "225": 2,
+    "226": 1,
+    "227": 1,
+    "228": 2,
+    "229": 2,
+    "230": 1,
+    "231": 1,
+    "232": 1,
+    "233": 1,
+    "238": 1,
+    "245": 1,
+    "246": 1,
+    "247": 4,
+    "25": 1,
+    "252": 1,
+    "253": 1,
+    "254": 1,
+    "258": 1,
+    "26": 139,
+    "264": 2,
+    "267": 1,
+    "269": 2,
+    "27": 800,
+    "270": 1,
+    "272": 1,
+    "274": 1,
+    "275": 1,
+    "279": 1,
+    "28": 773,
+    "282": 1,
+    "284": 2,
+    "285": 1,
+    "287": 1,
+    "288": 2,
+    "29": 608,
+    "290": 1,
+    "299": 1,
+    "30": 460,
+    "301": 2,
+    "303": 1,
+    "307": 1,
+    "31": 392,
+    "315": 1,
+    "317": 1,
+    "32": 363,
+    "324": 1,
+    "328": 2,
+    "33": 304,
+    "331": 1,
+    "34": 209,
+    "342": 1,
+    "35": 177,
+    "36": 143,
+    "37": 121,
+    "372": 1,
+    "38": 94,
+    "387": 1,
+    "39": 92,
+    "392": 1,
+    "398": 1,
+    "40": 76,
+    "400": 1,
+    "401": 1,
+    "402": 1,
+    "41": 60,
+    "415": 1,
+    "418": 1,
+    "42": 64,
+    "421": 1,
+    "43": 52,
+    "433": 1,
+    "435": 1,
+    "44": 53,
+    "45": 44,
+    "46": 34,
+    "466": 1,
+    "47": 43,
+    "470": 1,
+    "48": 33,
+    "483": 1,
+    "49": 169,
+    "493": 1,
+    "50": 829,
+    "51": 891,
+    "512": 1,
+    "52": 613,
+    "524": 1,
+    "525": 1,
+    "53": 508,
+    "54": 469,
+    "55": 423,
+    "551": 1,
+    "56": 383,
+    "561": 1,
+    "57": 366,
+    "58": 284,
+    "59": 262,
+    "60": 257,
+    "61": 228,
+    "617": 1,
+    "62": 202,
+    "63": 159,
+    "64": 155,
+    "65": 130,
+    "66": 107,
+    "67": 81,
+    "68": 100,
+    "69": 78,
+    "70": 74,
+    "71": 77,
+    "72": 63,
+    "73": 67,
+    "74": 67,
+    "75": 65,
+    "76": 94,
+    "77": 74,
+    "78": 64,
+    "79": 52,
+    "80": 67,
+    "81": 56,
+    "82": 48,
+    "83": 46,
+    "833": 1,
+    "84": 51,
+    "85": 54,
+    "86": 51,
+    "869": 1,
+    "87": 41,
+    "88": 44,
+    "89": 37,
+    "90": 33,
+    "91": 32,
+    "92": 34,
+    "93": 38,
+    "94": 24,
+    "95": 27,
+    "96": 36,
+    "97": 38,
+    "98": 35,
+    "984": 1,
+    "99": 27
+   }
+  },
+  "tick_ms": {
+   "media": {
+    "count": 14329,
+    "max": 188.255,
+    "mean": 5.68,
+    "p50": 5.217,
+    "p95": 11.137,
+    "p99": 18.14
+   },
+   "mouse": {
+    "count": 14329,
+    "max": 188.256,
+    "mean": 5.686,
+    "p50": 5.218,
+    "p95": 11.153,
+    "p99": 18.151
+   }
+  }
+ }
+}
