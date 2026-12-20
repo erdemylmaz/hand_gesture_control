@@ -407,3 +407,30 @@ def test_build_steps_resume_from_the_drive_manifest(tmp_path, monkeypatch):
     assert manifest["images"] == images and os.path.exists(path)
     with gzip.open(path, "rt") as handle:
         assert json.load(handle)["name"] == "full-v1"
+
+
+def test_a_short_drive_copy_is_unlisted_on_build_resume_and_refused_by_restore(tmp_path):
+    images = _images()
+    drive, plan, marker = _build(tmp_path, images)
+    # a VM lost while Drive was still uploading shard-0002: listed in the marker, short on Drive
+    short = f"{drive}/shards/shard-0002.tar"
+    with open(short, "r+b") as handle:
+        handle.truncate(1000)
+    assert full.drive_mismatches(marker, drive) == {"shard-0002.tar": (1000, marker["shards"]["shard-0002.tar"]["bytes"])}
+    root = str(tmp_path / "root")
+    os.makedirs(root)
+    # restore checks every listed file up front, also when it only extracts val/test and one train shard
+    with pytest.raises(SystemExit, match="shard-0002.tar"):
+        full.restore(drive, root, train_shards=1, reserve_gb=0, log=lambda text: None)
+    events = []
+    args = type("Args", (), {"drive_dir": drive, "shard_images": 10, "seed": 0})()
+    repaired, _ = full.open_marker(args, images, event=lambda kind, text: events.append(kind))
+    assert "shard-0002.tar" not in repaired["shards"] and not repaired["complete"] and events == ["repair"]
+    assert "shard-0002.tar" not in json.load(open(f"{drive}/marker.json"))["shards"]
+    fetch = _fake_fetch()
+    full.fetch_shards(plan, repaired, drive_dir=drive, stage_dir=str(tmp_path / "stage"), fetch=fetch,
+                      encode=full.train_encode(0, None), workers=4, reserve_gb=0, event=lambda kind, text: None)
+    assert set(fetch.calls) == {r["id"] for r in plan[2]["images"]}  # only the short shard again
+    assert full.drive_mismatches(repaired, drive) == {} and repaired["complete"]
+    info = full.restore(drive, root, reserve_gb=0, log=lambda text: None)
+    assert info["images"] == {"train": 23, "val": 4, "test": 3}

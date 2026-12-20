@@ -40,6 +40,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -228,6 +229,27 @@ def shards_todo(plan: list[dict], marker: Mapping) -> list[dict]:
     return [s for s in plan if s["name"] not in marker.get("shards", {})]
 
 
+def drive_mismatches(marker: Mapping, drive_dir: str) -> dict[str, tuple[int | None, int]]:
+    """Listed files whose Drive copy is missing or not the listed size, as {name: (found, listed)}. A VM
+    lost right after a copy can leave a shard listed whose upload to Drive never finished."""
+    def size(path: str) -> int | None:
+        try:
+            return os.path.getsize(path)
+        except OSError:
+            return None
+
+    bad = {}
+    for name, entry in marker.get("shards", {}).items():
+        found = size(f"{drive_dir}/shards/{name}")
+        if found != entry["bytes"]:
+            bad[name] = (found, entry["bytes"])
+    if marker.get("labels"):
+        found = size(f"{drive_dir}/labels-joints.tar.gz")
+        if found != marker["labels"]["bytes"]:
+            bad["labels"] = (found, marker["labels"]["bytes"])
+    return bad
+
+
 def train_encode(max_side: int, quality: int | None) -> dict:
     return {"max_side": max_side, "quality": quality, "as": "original" if not max_side and quality is None else "transformed"}
 
@@ -362,8 +384,9 @@ def drive_file_id(path: str) -> str | None:
 
 
 def copy_to_drive(source: str, target: str) -> None:
-    """Copy through a `.part` name and rename; raises DriveWriteError on any failure or short copy."""
-    temporary = target + ".part"
+    """Copy through a `.part` name and rename; raises DriveWriteError on any failure or short copy. The
+    temporary name is per VM and process: two GPU sessions may save the same label cache at once."""
+    temporary = f"{target}.part-{socket.gethostname()}-{os.getpid()}"
     try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(source, "rb") as src, open(temporary, "wb") as dst:
@@ -606,6 +629,10 @@ def restore(drive_dir: str, root: str, train_shards: int | None = None, parallel
     marker = read_json(f"{drive_dir}/marker.json")
     if not marker:
         raise SystemExit(f"no {drive_dir}/marker.json: build {NAME} first (python -m training.full build)")
+    bad = drive_mismatches(marker, drive_dir)  # every listed file, also for a probe restore of one shard
+    if bad:
+        raise SystemExit(f"Drive copies differ from {drive_dir}/marker.json (found, listed bytes): {bad}. "
+                         "Rerun the build on a CPU session: it unlists and fetches them again.")
     names = restore_selection(marker, train_shards)
     done_dir = f"{root}/.restored"
     os.makedirs(done_dir, exist_ok=True)
@@ -668,6 +695,10 @@ def restore(drive_dir: str, root: str, train_shards: int | None = None, parallel
         "train_encode": sorted({json.dumps(marker["shards"][n]["encode"], sort_keys=True) for n in names[1:]}),
         "seconds": round(time.time() - started, 1),
         "time": iso_now(),
+        # the first restore on this VM, a few minutes after the session started: the runner counts a
+        # session's units from here (a later restore on the same VM keeps it)
+        "first_started": (read_json(f"{root}/restore.json") or {}).get("first_started")
+        or dt.datetime.fromtimestamp(started, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     write_json(f"{root}/restore.json", info)
     return info
@@ -750,7 +781,10 @@ def cmd_manifest(args, event=None) -> dict:
     return subset.read_manifest(args.manifest)
 
 
-def open_marker(args, images: list[dict]) -> tuple[dict, list[dict]]:
+def open_marker(args, images: list[dict], event=None) -> tuple[dict, list[dict]]:
+    """The build's marker on Drive (new if none). Listed files whose Drive copy is missing or short are
+    dropped from it first, so this build fetches them again."""
+    event = event or (lambda kind, text: print(f"[{kind}] {text}", flush=True))
     plan = plan_shards(images, args.shard_images, args.seed)
     params = marker_params(images, args.shard_images, args.seed)
     marker = read_json(f"{args.drive_dir}/marker.json")
@@ -758,13 +792,25 @@ def open_marker(args, images: list[dict]) -> tuple[dict, list[dict]]:
     if not marker:
         marker = new_marker(params, plan)
         write_json(f"{args.drive_dir}/marker.json", marker)
+        return marker, plan
+    bad = drive_mismatches(marker, args.drive_dir)
+    if bad:
+        for name in bad:
+            if name == "labels":
+                marker["labels"] = None
+            else:
+                del marker["shards"][name]
+        marker["complete"] = marker_complete(marker)
+        marker["updated"] = iso_now()
+        write_json(f"{args.drive_dir}/marker.json", marker)
+        event("repair", f"unlisted from the marker, Drive copy missing or short (found, listed bytes): {bad}; fetching them again")
     return marker, plan
 
 
 def cmd_labels(args, event=None) -> dict:
     event = event or (lambda kind, text: print(f"[{kind}] {text}", flush=True))
     manifest = load_manifest(args)
-    marker, _ = open_marker(args, manifest["images"])
+    marker, _ = open_marker(args, manifest["images"], event)
     if marker.get("labels") and os.path.exists(f"{args.drive_dir}/labels-joints.tar.gz"):
         event("labels", f"labels already on Drive: {marker['labels']['files']} files")
         return marker
@@ -784,7 +830,7 @@ def cmd_labels(args, event=None) -> dict:
 def cmd_fetch(args, event=None) -> dict:
     event = event or (lambda kind, text: print(f"[{kind}] {text}", flush=True))
     manifest = load_manifest(args)
-    marker, plan = open_marker(args, manifest["images"])
+    marker, plan = open_marker(args, manifest["images"], event)
     encode = train_encode(args.max_side, args.reencode_quality)
     done_encodes = {json.dumps(e["encode"], sort_keys=True) for n, e in marker["shards"].items() if n != VALTEST_SHARD}
     if done_encodes and json.dumps(encode, sort_keys=True) not in done_encodes:
@@ -796,8 +842,9 @@ def cmd_fetch(args, event=None) -> dict:
                      keep_local=args.keep_local, reserve_gb=args.reserve_gb, event=event, max_skips=args.max_skips)
     except DriveWriteError as error:
         listed = len(marker["shards"])
-        event("error", f"Drive write failed: {error}. Local tars kept in {args.build_dir}/stage; marker lists {listed} complete shards. "
-                       "Free Drive space and rerun (it resumes and reuses the local tars), or rerun with --reencode-quality 85.")
+        event("error", f"Drive write failed: {error}. Marker lists {listed} complete shards; local tars stay in {args.build_dir}/stage "
+                       "while this VM lives. Free Drive space and rerun (it resumes from the marker, reusing local tars on this VM), "
+                       "or rerun with --reencode-quality 85.")
         raise SystemExit(3) from error
     except FetchError as error:
         event("error", f"fetch stopped: {error}")
