@@ -1,30 +1,35 @@
-"""Full training of joints-yolo26n on full-v1 (Colab GPU), reusing the pilot runner's pieces.
+"""Full training on full-v1 (Colab GPU), reusing the pilot runner's pieces. Two runs, trained at the
+same time on two GPU sessions: joints-yolo26n-full and joints-yolo26s-full (`runs` in full_config.json;
+every command takes `--run NAME`).
 
-    python -m training.full_train plan  --probe probe.json --units-per-hour U [--batch B]   (anywhere)
-    python -m training.full_train probe [--batches 32,64,128] [--units-per-hour U]          (GPU VM)
-    python -m training.full_train run --session S --deadline ISO --hard-deadline ISO
+    python -m training.full_train plan  --run R --probe probe.json --units-per-hour U [--batch B]   (anywhere)
+    python -m training.full_train split --total-units 135 --run R1:MIN_PER_EPOCH:U --run R2:...     (anywhere)
+    python -m training.full_train probe --run R [--batches 32,64,128] [--units-per-hour U]          (GPU VM)
+    python -m training.full_train run --run R --session S --deadline ISO --hard-deadline ISO
         [--epochs N | --units-per-hour U [--minutes-per-epoch M]] [--batch B] [--set-epochs N] [--fresh]
 
 `run` (normally started by the keep-alive cell `training/colab/run_cell.py`, see training/README.md):
 1. waits for Drive (no local fallback: checkpoints must survive the VM) and needs `training.full
    restore` to have put the complete full-v1 on this VM;
-2. decides with `resume_decision`: start (warm start from the pilot's best.pt on Drive, else
-   yolo26n-pose.pt), resume from Drive `runs/<name>/weights/last.pt` with the epoch count frozen in
+2. decides with `resume_decision`: start (warm start from the run's pilot best.pt on Drive, else the
+   COCO-pretrained weights of the same size), resume from Drive `runs/<name>/weights/last.pt` with the epoch count frozen in
    `runs/<name>/plan.json`, evaluate a finished training, or nothing (result already final). It never
    deletes a run: `--fresh` renames the Drive run folder aside;
 3. trains with the config's `train` arguments (epochs from `plan_epochs`, cosine LR, warmup 1 epoch,
    close_mosaic from `close_mosaic_for`, workers = CPU count) and copies last.pt, best.pt,
    results.csv to Drive after every epoch, plus the Ultralytics label caches once;
-4. stops after an epoch when the next one would end after `--deadline` (or after the hard deadline
-   minus the evaluation time), or when `<persist>/runs/<name>/STOP` exists (a pause: no evaluation);
+4. stops after an epoch when the next one would end after `--deadline`, after the hard deadline minus
+   the evaluation time, or after the run's unit share (train_units of its frozen plan, counted over all
+   its sessions in `runs/<name>/spend.json`) minus the evaluation time; or when
+   `<persist>/runs/<name>/STOP` exists (a pause: no evaluation);
 5. evaluates best.pt on the val and test splits (the pilots' 6k + 6k), exports ONNX to
    `<persist>/export/<name>.onnx` checked at 320/416/512, and writes `<persist>/results/<name>.json`
    (with the plan, its formula and numbers) and a local copy the watcher pulls.
 Progress: `/content/hg/status.json` and `<persist>/status/<session>.json` (`pilot.Status`, the format
 `training/colab/watch.py` reads).
 
-Pure helpers (unit-tested on the Mac): `epoch_minutes`, `plan_epochs`, `close_mosaic_for`,
-`resume_decision`, `stop_reason`, `probe_entry_for`.
+Pure helpers (unit-tested on the Mac): `epoch_minutes`, `plan_epochs`, `units_for_epochs`, `split_units`,
+`close_mosaic_for`, `resume_decision`, `stop_reason`, `probe_entry_for`, `share_end`.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ import math
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import time
 import traceback
@@ -49,6 +55,7 @@ from training.pilot import (
 
 CONFIG = "/content/code/training/full_config.json"
 DRIVE = full.DRIVE
+SESSION_SETUP_MINUTES = 5.0  # session start to the first restore (drivemount, code sync, pip): added to the spend
 DEFAULT_BUDGET = {
     "train_units": 75.0,
     "safety": 1.10,
@@ -110,6 +117,50 @@ def plan_epochs(minutes_per_epoch: float, units_per_hour: float, budget: Mapping
     }
 
 
+def units_for_epochs(epochs: int, minutes_per_epoch: float, units_per_hour: float, budget: Mapping | None = None) -> float:
+    """The smallest train_units (to 0.1) whose plan reaches `epochs`."""
+    b = {**DEFAULT_BUDGET, **(budget or {})}
+    if epochs > b["max_epochs"]:
+        raise ValueError(f"{epochs} epochs > max_epochs {b['max_epochs']}")
+    reach = lambda units: plan_epochs(minutes_per_epoch, units_per_hour, {**b, "train_units": units})["epochs"] >= epochs
+    low, high = 0.0, 1.0
+    while not reach(high):
+        low, high = high, high * 2
+    while high - low > 0.02:
+        middle = (low + high) / 2
+        low, high = (low, middle) if reach(middle) else (middle, high)
+    units = math.ceil(high * 10) / 10
+    return units if reach(units) else units + 0.1
+
+
+def split_units(total_units: float, runs: Mapping[str, tuple[float, float]], budget: Mapping | None = None) -> dict:
+    """Split `total_units` over runs {name: (minutes_per_epoch, units_per_hour)} so that all get the same,
+    largest possible epoch count. Units left over go to the runs in proportion to their need (more slack
+    under each run's spending cap) without letting any run reach one more epoch than the others."""
+    b = {**DEFAULT_BUDGET, **(budget or {})}
+    best = None
+    for epochs in range(1, int(b["max_epochs"]) + 1):
+        need = {name: units_for_epochs(epochs, m, u, b) for name, (m, u) in runs.items()}
+        if sum(need.values()) > total_units:
+            break
+        best = (epochs, need)
+    if best is None:
+        return {"epochs": 0, "fits": False, "total_units": total_units, "runs": {}}
+    epochs, need = best
+    spare = total_units - sum(need.values())
+    out = {}
+    for name, (m, u) in runs.items():
+        units = need[name] + spare * need[name] / sum(need.values())
+        if epochs < b["max_epochs"]:
+            units = min(units, units_for_epochs(epochs + 1, m, u, b) - 0.1)
+        units = math.floor(units * 10) / 10
+        plan = plan_epochs(m, u, {**b, "train_units": units})
+        out[name] = {"train_units": units, "minimum_units": need[name], "minutes_per_epoch": m, "units_per_hour": u,
+                     "epochs": plan["epochs"], "predicted_units": plan["predicted_units"], "sessions": plan["sessions"]}
+    return {"epochs": epochs, "fits": epochs >= b["min_epochs"], "total_units": total_units,
+            "assigned_units": round(sum(r["train_units"] for r in out.values()), 1), "runs": out}
+
+
 def close_mosaic_for(epochs: int) -> int:
     """The pilots' share of no-mosaic epochs (2 of 16), clamped to 2..3 (never more than epochs - 1)."""
     return max(0, min(3, max(2, round(epochs * 2 / 16)), epochs - 1))
@@ -168,6 +219,44 @@ def stop_reason(moment: dt.datetime, train_end: dt.datetime, last_epoch_minutes:
     return None
 
 
+def epochs_done_of(rows: list[Mapping]) -> int:
+    """Epochs in results.csv by their `epoch` value (1-based), not the row count: a row lost to an
+    interrupted copy must not shift every later epoch."""
+    values = [int(r["epoch"]) for r in rows if isinstance(r.get("epoch"), (int, float))]
+    return max(values) if values else len(rows)
+
+
+def expected_epoch_minutes(plan: Mapping | None, rows: list[Mapping]) -> float | None:
+    """Minutes the next epoch should take: the larger of the plan's estimate and the last measured epoch
+    (results.csv `time` is cumulative seconds since the process started training; after a resume
+    restarts it, the first value is that epoch's own time)."""
+    estimates = []
+    if plan and plan.get("minutes_per_epoch"):
+        estimates.append(float(plan["minutes_per_epoch"]))
+    last, previous = None, None
+    for row in rows:
+        value = row.get("time")
+        if isinstance(value, float):
+            last = value - previous if previous is not None and value > previous else value  # a resume restarts it
+            previous = value
+    if last:
+        estimates.append(last / 60)
+    return max(estimates) if estimates else None
+
+
+def session_units(entry: Mapping) -> float:
+    """Units one session of a run used, from its spend entry (start and last seen, units per hour)."""
+    hours = (parse_iso(entry["last"]) - parse_iso(entry["start"])).total_seconds() / 3600
+    return max(0.0, hours) * float(entry["units_per_hour"])
+
+
+def share_end(spend: Mapping, key: str, session_start: dt.datetime, train_units: float, units_per_hour: float) -> tuple[dt.datetime, float]:
+    """When this session has used the rest of the run's unit share, and the units the run's other sessions
+    used. A session lost without warning is counted up to its last epoch end (at most one epoch short)."""
+    others = sum(session_units(e) for k, e in (spend.get("sessions") or {}).items() if k != key)
+    return session_start + dt.timedelta(hours=(train_units - others) / units_per_hour), others
+
+
 def probe_entry_for(probe: Mapping, batch: int | None) -> dict | None:
     """The probe entry for `batch`, or the one with the lowest minutes per epoch when batch is None."""
     entries = [e for e in probe.get("batches", {}).values() if e.get("minutes_per_epoch")]
@@ -190,10 +279,18 @@ def apply_budget(budget: Mapping, overrides: list[str] | None) -> dict:
     return budget
 
 
-def load_config(path: str, budget_overrides: list[str] | None = None) -> dict:
+def load_config(path: str, run: str, budget_overrides: list[str] | None = None, name: str | None = None) -> dict:
+    """The shared settings merged with one entry of `runs` (its own warm start, fallback, pilot and budget)."""
     with open(path) as handle:
-        config = json.load(handle)
-    config["budget"] = apply_budget(config.get("budget", {}), budget_overrides)
+        shared = json.load(handle)
+    runs = shared.pop("runs", {})
+    if run not in runs:
+        raise SystemExit(f"unknown run {run!r}; {path} has {sorted(runs)}")
+    entry = dict(runs[run])
+    config = {**shared, **{k: v for k, v in entry.items() if k != "budget"}}
+    config["budget"] = apply_budget({**shared.get("budget", {}), **entry.get("budget", {})}, budget_overrides)
+    config["run"] = run
+    config["name"] = name or run  # a rehearsal under its own name: its own Drive run folder, result and ONNX
     return config
 
 
@@ -230,22 +327,25 @@ def resolve_weights(config: dict) -> tuple[str, str]:
     return config["fallback_weights"], f"fallback: {source} not found"
 
 
-def patch_checkpoint(path: str, updates: dict) -> None:
-    """Change train_args in an Ultralytics checkpoint (e.g. epochs) before resuming from it."""
+def patch_checkpoint(path: str, updates: dict) -> bool:
+    """Change train_args in an Ultralytics checkpoint (e.g. epochs) before resuming from it. True when changed."""
     import torch
 
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    if all((ckpt.get("train_args") or {}).get(k) == v for k, v in updates.items()):
+        return False
     ckpt["train_args"] = {**(ckpt.get("train_args") or {}), **updates}
     temporary = path + ".patch"
     torch.save(ckpt, temporary)
     os.replace(temporary, path)
+    return True
 
 
 def checkpoint_epoch(path: str) -> int:
-    """The `epoch` stored in an Ultralytics checkpoint; -1 when stripped (no optimizer) or unreadable."""
-    import torch
-
+    """The `epoch` stored in an Ultralytics checkpoint (0-based); -1 when stripped, missing or unreadable."""
     try:
+        import torch
+
         return int(torch.load(path, map_location="cpu", weights_only=False).get("epoch", -1))
     except Exception:
         return -1
@@ -264,8 +364,12 @@ def resumable_last(local_dir: str, persist_dir: str) -> bool:
     return False
 
 
-def probe_file(persist: str) -> str:
-    return f"{persist}/{full.NAME}/probe/{slug(gpu_name())}.json"
+def probe_file(persist: str, run: str) -> str:
+    return f"{persist}/{full.NAME}/probe/{slug(gpu_name())}__{run}.json"
+
+
+def probe_local(run: str) -> str:
+    return f"{LOCAL}/probe-{run}.json"
 
 
 def plan_from_args(args, config: dict, persist: str) -> dict | None:
@@ -278,11 +382,12 @@ def plan_from_args(args, config: dict, persist: str) -> dict | None:
         return None
     minutes, source = args.minutes_per_epoch, "--minutes-per-epoch"
     if not minutes:
-        probes = [read_json(f"{LOCAL}/probe-full.json"), read_json(probe_file(persist))]
+        probes = [read_json(probe_local(config["run"])), read_json(probe_file(persist, config["run"]))]
         probe = next((p for p in probes if p and p.get("gpu") == gpu_name()), {})
         entry = probe_entry_for(probe, args.batch or config["train"]["batch"])
         if entry is None:
-            raise SystemExit(f"no probe for {gpu_name()} at batch {args.batch or config['train']['batch']}: run probe or pass --minutes-per-epoch")
+            raise SystemExit(f"no {config['run']} probe for {gpu_name()} at batch {args.batch or config['train']['batch']}: "
+                             "run probe or pass --minutes-per-epoch")
         minutes, source = entry["minutes_per_epoch"], f"probe {probe.get('gpu')} batch {entry['batch']} ({probe.get('time')})"
     plan = plan_epochs(float(minutes), float(args.units_per_hour), budget)
     plan["source"] = source
@@ -309,14 +414,17 @@ def prepare_run(config: dict, args) -> dict:
     ctx["phase"] = (read_json(f"{persist_dir}/phase.json") or {}).get("phase", "train")
     ctx["plan"] = read_json(f"{persist_dir}/plan.json")
     ctx["has_checkpoint"] = os.path.exists(f"{persist_dir}/weights/last.pt") or os.path.exists(f"{local_dir}/weights/last.pt")
-    ctx["rows"] = max(results_rows(f"{persist_dir}/results.csv"), results_rows(f"{local_dir}/results.csv"), key=len)
+    ctx["rows"] = max(results_rows(f"{persist_dir}/results.csv"), results_rows(f"{local_dir}/results.csv"), key=epochs_done_of)
+    # copy_checkpoints writes last.pt before results.csv: the checkpoint may be one epoch ahead
+    ctx["epochs_done"] = max(epochs_done_of(ctx["rows"]),
+                             checkpoint_epoch(f"{persist_dir}/weights/last.pt") + 1 if ctx["has_checkpoint"] else 0)
     needs_plan = args.fresh or not (ctx["plan"] and ctx["has_checkpoint"])
     ctx["requested"] = plan_from_args(args, config, args.persist) if needs_plan else None
     if ctx["requested"]:
         ctx["requested"].update(batch=args.batch or config["train"]["batch"], train_images=ctx["restored"].get("images", {}).get("train"))
     ctx["decision"] = resume_decision(
         result_status=ctx["previous"].get("status"), phase=ctx["phase"], has_checkpoint=ctx["has_checkpoint"],
-        epochs_done=len(ctx["rows"]), plan_epochs_value=(ctx["plan"] or {}).get("epochs"),
+        epochs_done=ctx["epochs_done"], plan_epochs_value=(ctx["plan"] or {}).get("epochs"),
         requested_epochs=(ctx["requested"] or {}).get("epochs") or args.epochs, set_epochs=args.set_epochs, fresh=args.fresh,
     )
     return ctx
@@ -334,12 +442,62 @@ def run_full(config: dict, args, status: Status) -> dict:
     local_dir, persist_dir = ctx["local_dir"], ctx["persist_dir"]
     result_path, result_local, onnx_path = ctx["result_path"], ctx["result_local"], ctx["onnx_path"]
     previous, plan, rows, requested, decision = ctx["previous"], ctx["plan"], ctx["rows"], ctx["requested"], ctx["decision"]
+    done = ctx["epochs_done"]
     status.event("decision", f"{name}: {json.dumps(decision)}")
     if decision["action"] == "error":
         raise SystemExit(decision["note"])
     if decision["action"] == "done":
         write_json(result_local, previous)  # the watcher pulls the local copy
         return previous
+    action = decision["action"]
+    starting = action == "start"
+    basis = requested if starting and (plan is None or args.fresh) else plan  # the plan this launch follows
+    eval_minutes = dt.timedelta(minutes=float(config["budget"].get("eval_export_minutes", 10)))
+    limits = {"--deadline": parse_iso(args.deadline), "hard deadline minus evaluation": parse_iso(args.hard_deadline) - eval_minutes}
+    # the run's unit share: train_units frozen in its plan, counted over all its sessions (two runs share
+    # one floor, so neither may spend the other's units)
+    spend_path = f"{persist_dir}/spend.json"
+    spend = {} if decision.get("archive") else (read_json(spend_path) or {})
+    spend_key = f"{args.session}/{socket.gethostname()}"
+    units_per_hour = args.units_per_hour or (basis or {}).get("units_per_hour")
+    train_units = ((basis or {}).get("budget") or {}).get("train_units")
+    share = None
+    if units_per_hour and train_units:
+        first = restored.get("first_started")
+        session_start = (parse_iso(first) if first else now()) - dt.timedelta(minutes=SESSION_SETUP_MINUTES)
+        if (spend.get("sessions") or {}).get(spend_key):
+            session_start = min(session_start, parse_iso(spend["sessions"][spend_key]["start"]))
+        end, others = share_end(spend, spend_key, session_start, float(train_units), float(units_per_hour))
+        share = {"train_units": float(train_units), "units_per_hour": float(units_per_hour), "other_sessions_units": round(others, 2),
+                 "session_start": iso(session_start), "share_end": iso(end)}
+        limits["unit share minus evaluation"] = end - eval_minutes
+        status.event("share", f"{name}: {train_units} units at {units_per_hour}/h, {others:.1f} used by earlier sessions; "
+                              f"this session's share ends {iso(end)}")
+    train_limit = min(limits, key=limits.get)
+    train_end = limits[train_limit]
+    stop = {"reason": None, "pause": False}
+    if action in ("start", "resume"):  # no epoch that cannot end before train_end
+        minutes = expected_epoch_minutes(basis, [] if starting else rows)
+        target = int(decision.get("epochs") or (plan or {}).get("epochs") or 0)
+        late = stop_reason(now(), train_end, minutes, 0 if starting else done, target, False) if minutes else None
+        if late and starting:  # before anything is moved aside or written
+            raise SystemExit(f"{name}: not starting, {late} ({train_limit}); relaunch with a later deadline or a larger share")
+        if late:  # a late session: train nothing, evaluate the last checkpoint so the budget ends with a result
+            stop["reason"] = f"no time for epoch {done + 1}: {late} ({train_limit})"
+            status.event("deadline", f"{name}: {stop['reason']}; evaluating the {done} epochs done")
+            action = "evaluate"
+
+    def touch_spend() -> None:
+        """Record this session as seen now (best effort: Drive hiccups must not stop training)."""
+        if share is None:
+            return
+        spend.setdefault("sessions", {})[spend_key] = {"session": args.session, "start": share["session_start"], "last": iso(now()),
+                                                      "units_per_hour": share["units_per_hour"]}
+        spend.update(train_units=share["train_units"], units_used=round(sum(session_units(e) for e in spend["sessions"].values()), 2))
+        try:
+            write_json(spend_path, spend)
+        except OSError as error:
+            print(f"spend.json not written: {error}", flush=True)
     if decision.get("archive"):
         stamp = f"aside-{now():%Y%m%d-%H%M%S}"
         aside = f"{persist_dir}.{stamp}"
@@ -349,14 +507,15 @@ def run_full(config: dict, args, status: Status) -> dict:
             os.rename(result_path, result_path.replace(".json", f".{stamp}.json"))
         shutil.rmtree(local_dir, ignore_errors=True)
         status.event("reset", f"{name}: previous run and result moved aside ({stamp})")
-        plan, rows = None, []
-    epochs = int(decision.get("epochs") or (plan or {}).get("epochs") or len(rows))
+        plan, rows, done = None, [], 0
+    epochs = int(decision.get("epochs") or (plan or {}).get("epochs") or done)
     if decision["action"] == "start" and (plan is None or args.fresh):
         plan = dict(requested or {"epochs": epochs, "source": "plan.json"}, epochs=epochs, gpu=gpu_name(), time=iso(now()))
-    elif plan is not None and plan.get("epochs") != epochs:
+    elif plan is not None and plan.get("epochs") != epochs and action == "resume":  # not for a late evaluate
         plan = dict(plan, epochs=epochs, retargeted=iso(now()), retarget_note=decision.get("note"))
     if plan is not None:
         write_json(f"{persist_dir}/plan.json", plan)
+    touch_spend()
 
     train_args = dict(config["train"])
     train_args["epochs"] = epochs
@@ -381,17 +540,16 @@ def run_full(config: dict, args, status: Status) -> dict:
         "cpus": os.cpu_count(),
         "started": iso(now()),
         "status": "running",
+        "share": share,
+        "train_end": {"time": iso(train_end), "limit": train_limit},
     }
-    hard = parse_iso(args.hard_deadline)
-    train_end = min(parse_iso(args.deadline), hard - dt.timedelta(minutes=float(config.get("budget", {}).get("eval_export_minutes", 10))))
-    stop = {"reason": None, "pause": False}
-    epoch_clock = {"time": time.time(), "last": len(rows), "cache_saved": False}
+    epoch_clock = {"time": time.time(), "last": done, "cache_saved": False}
     every = int(config.get("event_every_epochs", 1))
     key_pose = "metrics/mAP50-95(P)"
 
     def on_fit_epoch_end(trainer):
         epoch = trainer.epoch + 1
-        if epoch <= epoch_clock["last"] or len(results_rows(f"{local_dir}/results.csv")) < epoch:
+        if epoch <= epoch_clock["last"] or epochs_done_of(results_rows(f"{local_dir}/results.csv")) < epoch:
             # Ultralytics' final_eval calls this hook again with epoch + 1 after training ends; a real
             # epoch end has its row in results.csv already (save_metrics runs before the hook)
             return
@@ -405,6 +563,7 @@ def run_full(config: dict, args, status: Status) -> dict:
             status.event("error", f"{name}: checkpoint copy to Drive failed: {error}")
         if not epoch_clock["cache_saved"]:
             epoch_clock["cache_saved"] = save_label_caches(root, restored)
+        touch_spend()
         status.data["current"] = {"run": name, "epoch": epoch, "epochs": epochs, "epoch_seconds": round(seconds, 1),
                                   "metrics": metrics, "batch": getattr(trainer, "batch_size", None)}
         if epoch == 1 or epoch % every == 0 or epoch == epochs:
@@ -415,6 +574,8 @@ def run_full(config: dict, args, status: Status) -> dict:
             status.save()
         reason = stop_reason(now(), train_end, seconds / 60, epoch, epochs, os.path.exists(f"{persist_dir}/STOP"))
         if reason:
+            if not os.path.exists(f"{persist_dir}/STOP"):
+                reason = f"{reason} ({train_limit})"
             stop["reason"] = reason
             stop["pause"] = os.path.exists(f"{persist_dir}/STOP")
             trainer.stop = True
@@ -423,14 +584,15 @@ def run_full(config: dict, args, status: Status) -> dict:
     os.makedirs(f"{LOCAL}/pretrained", exist_ok=True)
     os.chdir(f"{LOCAL}/pretrained")  # pretrained weights download here
     started = time.time()
-    if decision["action"] in ("start", "resume"):
-        if decision["action"] == "resume":
+    if action in ("start", "resume"):
+        if action == "resume":
             if not (restore_checkpoints(local_dir, persist_dir) and resumable_last(local_dir, persist_dir)):
                 raise SystemExit(f"{name}: no resumable last.pt locally or on Drive ({persist_dir}/weights); "
                                  "check the Drive copy, or start over with --fresh")
-            if decision.get("retarget"):
-                patch_checkpoint(f"{local_dir}/weights/last.pt", {"epochs": epochs})
-            status.event("resume", f"{name}: resuming from last.pt ({len(rows)}/{epochs} epochs done) on {gpu_name()}"
+            # always against plan.json: also mends a re-target whose plan was written but whose patch was lost
+            if patch_checkpoint(f"{local_dir}/weights/last.pt", {"epochs": epochs}):
+                status.event("retarget", f"{name}: last.pt now trains to {epochs} epochs")
+            status.event("resume", f"{name}: resuming from last.pt ({done}/{epochs} epochs done) on {gpu_name()}"
                                    + (f"; {decision['note']}" if decision.get("note") else ""))
             model = YOLO(f"{local_dir}/weights/last.pt")
             model.add_callback("on_fit_epoch_end", on_fit_epoch_end)
@@ -459,12 +621,15 @@ def run_full(config: dict, args, status: Status) -> dict:
     record["train_seconds_this_process"] = round(time.time() - started, 1)
     rows = results_rows(f"{local_dir}/results.csv")
     record["per_epoch"] = rows
-    record["epochs_done"] = len(rows)
+    record["epochs_done"] = epochs_done_of(rows)
     record["train_seconds_total"] = rows[-1].get("time") if rows else None
     if rows and record["train_seconds_total"]:
         record["minutes_per_epoch_measured"] = round(record["train_seconds_total"] / 60 / len(rows), 2)
         if (plan or {}).get("units_per_hour"):
             record["training_units_estimate"] = round(record["train_seconds_total"] / 3600 * plan["units_per_hour"], 2)
+    touch_spend()
+    if share:
+        record["units_used_by_run"] = spend.get("units_used")
     if stop["pause"]:
         record.update(status="paused", paused=iso(now()), stop_reason=stop["reason"])
         write_json(f"{persist_dir}/paused.json", record)
@@ -476,17 +641,21 @@ def run_full(config: dict, args, status: Status) -> dict:
     names = model.names
     record["names"] = names
     record["resolved_train_args"] = (getattr(model, "ckpt", None) or {}).get("train_args")
+    record["eval_batch"] = int(config.get("eval_batch", 32))
     for split in ("val", "test"):
         result = model.val(
-            data=data_yaml, split=split, imgsz=train_args["imgsz"], batch=train_args.get("batch", 32),
+            data=data_yaml, split=split, imgsz=train_args["imgsz"], batch=record["eval_batch"],
             plots=False, project=f"{LOCAL}/val", name=f"{name}-{split}", exist_ok=True, verbose=False,
         )
         record[split] = metrics_of(result, config["task"], names)
     record["export_args"] = export_onnx(best, onnx_path, int(train_args["imgsz"]))
     record["onnx"] = describe_onnx(onnx_path, tuple(config.get("export_check_sizes", (320, 416, 512))))
-    pilot = read_json(f"{args.persist}/results/{config.get('pilot_name', 'joints-yolo26n')}.json") or {}
+    pilot = read_json(f"{args.persist}/results/{config['pilot_name']}.json") or {}
     if pilot.get("test"):
         record["pilot_test"] = {"name": pilot.get("name"), "results": pilot["test"].get("results"), "pose": pilot["test"].get("pose")}
+    touch_spend()
+    if share:
+        record["units_used_by_run"] = spend.get("units_used")
     record.update(status="interrupted" if stop["reason"] else "finished", finished=iso(now()), stop_reason=stop["reason"])
     write_json(result_local, record)
     write_json(result_path, record)
@@ -497,14 +666,16 @@ def run_full(config: dict, args, status: Status) -> dict:
 
 def cmd_check(args) -> None:
     """Preflight on the GPU VM before launching `run`: what it would do, with which plan. No writes."""
-    config = load_config(args.config, args.budget)
+    config = load_config(args.config, args.run, args.budget, args.name)
     ctx = prepare_run(config, args)
     disk = shutil.disk_usage(config["data_root"])
     report = {
         "gpu": gpu_name(), "cpus": os.cpu_count(), "free_disk_gb": round(disk.free / 1e9, 1),
         "restore": {k: ctx["restored"].get(k) for k in ("complete", "images", "caches_restored", "train_encode")},
         "warm_start_on_drive": os.path.exists(config["warm_start"]),
-        "decision": ctx["decision"], "plan_on_drive": ctx["plan"], "epochs_done": len(ctx["rows"]),
+        "run": config["run"], "name": ctx["name"], "warm_start": config["warm_start"], "train_units": config["budget"]["train_units"],
+        "spend_on_drive": read_json(f"{ctx['persist_dir']}/spend.json"),
+        "decision": ctx["decision"], "plan_on_drive": ctx["plan"], "epochs_done": ctx["epochs_done"],
         "new_plan": {k: v for k, v in (ctx["requested"] or {}).items() if k not in ("formula", "budget")} or None,
     }
     print("CHECK", json.dumps(report, indent=1), flush=True)
@@ -531,7 +702,7 @@ def save_label_caches(root: str, restored: Mapping) -> bool:
 
 
 def cmd_run(args) -> None:
-    config = load_config(args.config, args.budget)
+    config = load_config(args.config, args.run, args.budget, args.name)
     if args.persist.startswith(full.DRIVE_ROOT):
         full.wait_for_drive(args.wait_minutes)
     name = config["name"]
@@ -610,15 +781,15 @@ def cmd_probe(args) -> None:
     import torch
     from ultralytics import YOLO
 
-    config = load_config(args.config, args.budget)
+    config = load_config(args.config, args.run, args.budget)
     root = config["data_root"]
     total_train = args.train_images or full_train_total(args)
     data_yaml = make_probe_data(root, f"{LOCAL}/probe-data", args.probe_images)
-    out_path = f"{LOCAL}/probe-full.json"
+    out_path = probe_local(args.run)
     out = read_json(out_path) or {}
     if out.get("gpu") != gpu_name():
         out = {}
-    out.update(gpu=gpu_name(), cpus=os.cpu_count(), host=socket.gethostname(), time=iso(now()),
+    out.update(run=args.run, weights=config["fallback_weights"], gpu=gpu_name(), cpus=os.cpu_count(), host=socket.gethostname(), time=iso(now()),
                full_train_images=total_train, probe_images=args.probe_images)
     out.setdefault("batches", {})
     os.makedirs(f"{LOCAL}/pretrained", exist_ok=True)
@@ -637,9 +808,10 @@ def cmd_probe(args) -> None:
         model.add_callback("on_fit_epoch_end", lambda trainer: marks.setdefault("val_end", time.time()))
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
+        cold = drop_page_cache()
         start = time.time()
         try:
-            model.train(data=data_yaml, project=f"{LOCAL}/probe-full", name=f"b{batch}", exist_ok=True, **train_args)
+            model.train(data=data_yaml, project=f"{LOCAL}/probe-full", name=f"{args.run}-b{batch}", exist_ok=True, **train_args)
         except Exception as error:  # e.g. out of memory: record and try the next size
             out["batches"][str(batch)] = {"batch": batch, "error": f"{type(error).__name__}: {error}"[:300]}
             write_json(out_path, out)
@@ -659,6 +831,7 @@ def cmd_probe(args) -> None:
             "batches_measured": len(steady),
             "gpu_peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2) if torch.cuda.is_available() else None,
             "wall_seconds": round(time.time() - start, 1),
+            "cold_page_cache": cold,
         }
         if args.units_per_hour:
             entry["plan"] = plan_epochs(entry["minutes_per_epoch"], args.units_per_hour, config.get("budget"))
@@ -666,16 +839,27 @@ def cmd_probe(args) -> None:
         write_json(out_path, out)
         print("PROBE", batch, json.dumps(entry), flush=True)
     try:
-        full.copy_to_drive(out_path, probe_file(args.persist))
+        full.copy_to_drive(out_path, probe_file(args.persist, args.run))
     except full.DriveWriteError as error:
         print(f"probe not copied to Drive: {error}", flush=True)
-    print("PROBE SUMMARY", json.dumps({k: {f: v.get(f) for f in ("batch", "seconds_per_batch", "images_per_second", "minutes_per_epoch",
+    print("PROBE SUMMARY", args.run, json.dumps({k: {f: v.get(f) for f in ("batch", "seconds_per_batch", "images_per_second", "minutes_per_epoch",
                                                                    "gpu_peak_gb", "error")} for k, v in out["batches"].items()}), flush=True)
+
+
+def drop_page_cache() -> bool:
+    """Best effort (root on Colab): the probe reads 12.8k images that would otherwise sit in RAM."""
+    try:
+        subprocess.run(["sync"], check=False)
+        with open("/proc/sys/vm/drop_caches", "w") as handle:
+            handle.write("3\n")
+        return True
+    except OSError:
+        return False
 
 
 def full_train_total(args) -> int:
     """Train images of the complete full-v1 (from the marker on Drive), for a probe on a partial restore."""
-    config = load_config(args.config)
+    config = load_config(args.config, args.run)
     drive_dir = (read_json(f"{config['data_root']}/restore.json") or {}).get("drive_dir") or f"{args.persist}/{full.NAME}"
     marker = read_json(f"{drive_dir}/marker.json")
     if not marker:
@@ -687,7 +871,7 @@ def full_train_total(args) -> int:
 
 
 def cmd_plan(args) -> None:
-    config = load_config(args.config) if os.path.exists(args.config) else {}
+    config = load_config(args.config, args.run)
     budget = apply_budget(config.get("budget", {}), args.budget)
     if args.train_units:
         budget["train_units"] = args.train_units
@@ -709,6 +893,22 @@ def cmd_plan(args) -> None:
     print("budget:", json.dumps({**DEFAULT_BUDGET, **budget}))
 
 
+def cmd_split(args) -> None:
+    """Units per run for the same epoch count, from each run's minutes per epoch and units per hour."""
+    runs = {}
+    for item in args.run:
+        name, minutes, rate = item.rsplit(":", 2)
+        runs[name] = (float(minutes), float(rate))
+    shared = {}
+    if os.path.exists(args.config):
+        with open(args.config) as handle:
+            shared = json.load(handle).get("budget", {})
+    result = split_units(args.total_units, runs, apply_budget(shared, args.budget))
+    print("SPLIT", json.dumps(result, indent=1))
+    for name, entry in result["runs"].items():
+        print(f"{name}: --budget train_units={entry['train_units']}  ({entry['epochs']} epochs, ~{entry['predicted_units']} units predicted)")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="python -m training.full_train")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -720,6 +920,7 @@ def main(argv=None) -> None:
     run.add_argument("--runs", default=None, help="accepted from the keep-alive cell; unused")
     check = sub.add_parser("check", help="preflight on the GPU VM: what run would do with these arguments")
     for each in (run, check):
+        each.add_argument("--run", required=True, help="a key of `runs` in the config, e.g. joints-yolo26n-full")
         each.add_argument("--config", default=CONFIG)
         each.add_argument("--persist", default=DRIVE)
         each.add_argument("--epochs", type=int, default=None, help="first start only: explicit epoch count")
@@ -728,11 +929,13 @@ def main(argv=None) -> None:
         each.add_argument("--batch", type=int, default=None, help="override the config batch (also on resume)")
         each.add_argument("--set-epochs", type=int, default=None, help="resume with a new epoch count (re-targets cosine LR)")
         each.add_argument("--fresh", action="store_true", help="move the Drive run aside and start over")
-        each.add_argument("--allow-partial", action="store_true", help="train on a partial restore (tests only)")
+        each.add_argument("--allow-partial", action="store_true", help="train on a partial restore (rehearsals and tests)")
+        each.add_argument("--name", default=None, help="run name instead of the config's (a rehearsal: its own folder, result, ONNX)")
     budget_help = "override a budget value, e.g. restore_minutes=30 (repeatable)"
     for each in (run, check):
         each.add_argument("--budget", action="append", default=[], help=budget_help)
     probe = sub.add_parser("probe")
+    probe.add_argument("--run", required=True, help="the run whose model is timed")
     probe.add_argument("--config", default=CONFIG)
     probe.add_argument("--persist", default=DRIVE)
     probe.add_argument("--batches", default="32,64,128")
@@ -740,12 +943,13 @@ def main(argv=None) -> None:
     probe.add_argument("--skip", type=int, default=15, help="warm-up batches left out of the timing")
     probe.add_argument("--train-images", type=int, default=None, help="full train size (default: from the marker)")
     probe.add_argument("--units-per-hour", type=float, default=None)
-    probe.add_argument("--again", action="store_true", help="re-measure batch sizes already in probe-full.json")
+    probe.add_argument("--again", action="store_true", help="re-measure batch sizes already in /content/hg/probe-<run>.json")
     probe.add_argument("--budget", action="append", default=[], help=budget_help)
     plan = sub.add_parser("plan")
+    plan.add_argument("--run", required=True, help="the run whose budget (train_units) is used")
     plan.add_argument("--config", default=os.path.join(os.path.dirname(__file__), "full_config.json"))
     plan.add_argument("--units-per-hour", type=float, required=True)
-    plan.add_argument("--probe", default=None, help="probe JSON (probe-full.json)")
+    plan.add_argument("--probe", default=None, help="probe JSON of this run (/content/hg/probe-<run>.json)")
     plan.add_argument("--batch", type=int, default=None)
     plan.add_argument("--minutes-per-epoch", type=float, default=None)
     plan.add_argument("--seconds-per-batch", type=float, default=None)
@@ -753,6 +957,11 @@ def main(argv=None) -> None:
     plan.add_argument("--train-images", type=int, default=None)
     plan.add_argument("--train-units", type=float, default=None, help="override budget.train_units")
     plan.add_argument("--budget", action="append", default=[], help=budget_help)
+    split = sub.add_parser("split", help="units per run so that every run gets the same epoch count")
+    split.add_argument("--total-units", type=float, required=True, help="units for all training runs together")
+    split.add_argument("--run", action="append", required=True, help="NAME:MINUTES_PER_EPOCH:UNITS_PER_HOUR (repeat per run)")
+    split.add_argument("--config", default=os.path.join(os.path.dirname(__file__), "full_config.json"))
+    split.add_argument("--budget", action="append", default=[], help=budget_help)
     args = parser.parse_args(argv)
     if args.cmd == "run":
         cmd_run(args)
@@ -760,6 +969,8 @@ def main(argv=None) -> None:
         cmd_check(args)
     elif args.cmd == "probe":
         cmd_probe(args)
+    elif args.cmd == "split":
+        cmd_split(args)
     else:
         cmd_plan(args)
 

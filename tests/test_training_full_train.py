@@ -116,11 +116,18 @@ def test_plan_command_reads_a_probe_file(tmp_path, capsys):
     probe = {"gpu": "Tesla T4", "batches": {"64": {"batch": 64, "minutes_per_epoch": 112.0}}}
     path = tmp_path / "probe.json"
     path.write_text(json.dumps(probe))
-    full_train.main(["plan", "--probe", str(path), "--units-per-hour", "1.76"])
+    full_train.main(["plan", "--run", "joints-yolo26n-full", "--probe", str(path), "--units-per-hour", "1.76",
+                     "--budget", "train_units=75"])
     out = capsys.readouterr().out
     first = out.splitlines()[0]
     assert first.startswith("Tesla T4 batch 64 ")
     assert json.loads(first.split(" ", 4)[4])["epochs"] == 18
+    # without the override, the run's own share from the config
+    full_train.main(["plan", "--run", "joints-yolo26n-full", "--probe", str(path), "--units-per-hour", "1.76"])
+    lines = capsys.readouterr().out.splitlines()
+    plan = json.loads(lines[0].split(" ", 4)[4])
+    assert json.loads(lines[-1].split(" ", 1)[1])["train_units"] == 54.0
+    assert plan["predicted_units"] <= 54.0 and plan["epochs"] < 18
 
 
 def test_budget_overrides_are_typed_and_checked():
@@ -138,8 +145,18 @@ def test_config_is_valid_and_keeps_the_pilot_augmentation():
         assert config["train"][key] == pilot["train"][key], key
     assert config["train"]["cos_lr"] is True and config["train"]["warmup_epochs"] == 1
     assert config["train"]["close_mosaic"] == "auto" and config["train"]["workers"] == "auto"
-    assert set(config["budget"]) == set(full_train.DEFAULT_BUDGET)
-    assert config["warm_start"].endswith("hand-gesture/runs/joints-yolo26n/weights/best.pt")
+    assert set(config["budget"]) | {"train_units"} == set(full_train.DEFAULT_BUDGET)
+    assert set(config["runs"]) == {"joints-yolo26n-full", "joints-yolo26s-full"}
+    for size in ("n", "s"):
+        run = full_train.load_config(os.path.join(REPO, "training", "full_config.json"), f"joints-yolo26{size}-full")
+        assert run["name"] == f"joints-yolo26{size}-full" and run["pilot_name"] == f"joints-yolo26{size}"
+        assert run["warm_start"] == f"/content/drive/MyDrive/hand-gesture/runs/joints-yolo26{size}/weights/best.pt"
+        assert run["fallback_weights"] == f"yolo26{size}-pose.pt"
+        assert set(run["budget"]) == set(full_train.DEFAULT_BUDGET) and run["train"] == config["train"]
+    shares = {name: entry["budget"]["train_units"] for name, entry in config["runs"].items()}
+    assert shares == {"joints-yolo26n-full": 54.0, "joints-yolo26s-full": 81.0}  # 135 of the 150, s costs 1.5x
+    with pytest.raises(SystemExit, match="unknown run"):
+        full_train.load_config(os.path.join(REPO, "training", "full_config.json"), "joints-yolo26m-full")
 
 
 def test_watcher_pulls_a_runner_local_error_file(tmp_path, monkeypatch):
@@ -162,3 +179,94 @@ def test_watcher_pulls_a_runner_local_error_file(tmp_path, monkeypatch):
                                                    "error_file": "/content/hg/results/joints-yolo26n-full.error.json"}}}
     assert watcher.pull_finished("hgfull", status)
     assert pulled == ["/content/hg/results/joints-yolo26n-full.error.json"]
+
+
+def test_epochs_done_follow_the_epoch_column_not_the_row_count():
+    assert full_train.epochs_done_of([]) == 0
+    assert full_train.epochs_done_of([{"epoch": 1.0}, {"epoch": 2.0}]) == 2
+    # a row lost between the last.pt and results.csv copies must not shift later epochs
+    assert full_train.epochs_done_of([{"epoch": 1.0}, {"epoch": 3.0}]) == 3
+    assert full_train.epochs_done_of([{"x": 1.0}, {"x": 2.0}]) == 2
+
+
+def test_expected_epoch_minutes_takes_the_slower_of_plan_and_last_measured_epoch():
+    rows = [{"time": 600.0}, {"time": 1260.0}, {"time": 90.0}, {"time": 780.0}]  # a resume restarts `time`
+    assert full_train.expected_epoch_minutes({"minutes_per_epoch": 10.0}, rows) == 11.5
+    assert full_train.expected_epoch_minutes({"minutes_per_epoch": 20.0}, rows) == 20.0
+    assert full_train.expected_epoch_minutes({"epochs": 3}, [{"time": 60.0}]) == 1.0  # the first epoch's own time
+    assert full_train.expected_epoch_minutes({"epochs": 3}, [{"epoch": 1.0}]) is None
+    assert full_train.expected_epoch_minutes(None, []) is None
+
+
+def test_a_rehearsal_name_overrides_the_config_name(tmp_path):
+    path = os.path.join(os.path.dirname(full_train.__file__), "full_config.json")
+    assert full_train.load_config(path, "joints-yolo26n-full")["name"] == "joints-yolo26n-full"
+    config = full_train.load_config(path, "joints-yolo26n-full", ["train_units=10"], name="joints-yolo26n-full-rehearsal")
+    assert config["name"] == "joints-yolo26n-full-rehearsal" and config["run"] == "joints-yolo26n-full"
+    assert config["budget"]["train_units"] == 10.0 and config["eval_batch"] == 32
+
+
+def test_units_for_epochs_is_the_smallest_share_that_reaches_the_count():
+    units = full_train.units_for_epochs(18, 112.0, 1.76)
+    assert full_train.plan_epochs(112.0, 1.76, {"train_units": units})["epochs"] >= 18
+    assert full_train.plan_epochs(112.0, 1.76, {"train_units": units - 0.1})["epochs"] < 18
+    with pytest.raises(ValueError):
+        full_train.units_for_epochs(41, 112.0, 1.76)
+
+
+def test_split_units_gives_both_runs_the_same_epochs_within_the_total():
+    # T4-like: yolo26s costs 1.5x yolo26n per image (pilots: 10.12 vs 6.74 min per epoch)
+    runs = {"joints-yolo26n-full": (112.0, 1.76), "joints-yolo26s-full": (168.0, 1.76)}
+    split = full_train.split_units(135, runs)
+    assert split["fits"] and split["assigned_units"] <= 135
+    epochs = {name: entry["epochs"] for name, entry in split["runs"].items()}
+    assert set(epochs.values()) == {split["epochs"]}
+    for name, (minutes, rate) in runs.items():  # nobody could afford one more epoch for both
+        entry = split["runs"][name]
+        assert entry["minimum_units"] <= entry["train_units"] and entry["predicted_units"] <= entry["train_units"]
+    more = sum(full_train.units_for_epochs(split["epochs"] + 1, m, u) for m, u in runs.values())
+    assert more > 135
+    shares = [split["runs"][n]["train_units"] for n in runs]
+    assert 1.3 < shares[1] / shares[0] < 1.7
+    assert not full_train.split_units(5, runs)["fits"]
+
+
+def test_share_end_counts_the_run_s_other_sessions():
+    start = dt.datetime(2026, 12, 21, 8, tzinfo=dt.timezone.utc)
+    spend = {"sessions": {
+        "hgfull-n/vm1": {"start": "2026-12-20T08:00:00Z", "last": "2026-12-20T18:00:00Z", "units_per_hour": 1.76},  # 17.6
+        "hgfull-n2/vm2": {"start": "2026-12-21T08:00:00Z", "last": "2026-12-21T09:00:00Z", "units_per_hour": 1.76},  # this one
+    }}
+    assert round(full_train.session_units(spend["sessions"]["hgfull-n/vm1"]), 2) == 17.6
+    end, others = full_train.share_end(spend, "hgfull-n2/vm2", start, 54.0, 1.76)
+    assert round(others, 2) == 17.6
+    assert end == start + dt.timedelta(hours=(54.0 - 17.6) / 1.76)
+    end, others = full_train.share_end({}, "hgfull-n/vm1", start, 54.0, 1.76)  # first session
+    assert others == 0 and end == start + dt.timedelta(hours=54.0 / 1.76)
+
+
+def test_watcher_keeps_one_floor_for_two_training_sessions(monkeypatch):
+    spec = importlib.util.spec_from_file_location("hg_watch2", os.path.join(REPO, "training", "colab", "watch.py"))
+    watch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(watch)
+    balances = iter([120.0, 100.0, 80.0, 44.0])
+    running = {"state": "running", "persist": "/content/drive/MyDrive/hand-gesture", "events": [], "finished": {}}
+    done_n = dict(running, state="done", finished={"joints-yolo26n-full": {
+        "status": "finished", "result": "/content/hg/results/joints-yolo26n-full.json"}})
+    statuses = {"hgfull-n": iter([running, done_n, done_n]), "hgfull-s": iter([running] * 5)}  # + the floor's final read
+    calls = []
+    monkeypatch.setattr(watch, "balance", lambda: next(balances))
+    monkeypatch.setattr(watch, "live_sessions", lambda: {"hgfull-n", "hgfull-s"})
+    monkeypatch.setattr(watch, "read_status", lambda session: next(statuses[session]))
+    monkeypatch.setattr(watch, "download", lambda session, remote, local: calls.append(("pull", session)) or True)
+    monkeypatch.setattr(watch, "colab", lambda *a, **k: calls.append((a[0], a[2] if len(a) > 2 else None)) or (0, "Status: RUNNING"))
+    monkeypatch.setattr(watch.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(watch.os.path, "getsize", lambda path: 1000)
+    args = type("Args", (), {"sessions": "hgfull-n,hgfull-s", "floor": 44.5, "interval": 300, "pull_onnx": False,
+                             "balance_step": 1.0, "relaunch": True, "max_relaunches": 3, "once": False})()
+    watch.Watcher(args).run()
+    stops = [session for kind, session in calls if kind == "stop"]
+    # n is stopped once its result is pulled (one poll after done); s keeps training until the shared floor
+    assert stops == ["hgfull-n", "hgfull-s"]
+    assert calls.index(("stop", "hgfull-n")) < calls.index(("stop", "hgfull-s"))
+    assert ("pull", "hgfull-n") in calls and not any(kind == "exec" for kind, _ in calls)
