@@ -1,10 +1,10 @@
 # Status: our own hand-joint model, benchmark and model selector
 
 Branch [`feat/model-benchmark`](https://github.com/erdemylmaz/hand_gesture_control/tree/feat/model-benchmark) on Erdem's fork of
-`BerkayYagizEren/hand_gesture_control`. A pull request to Berkay's repo follows once the pilot comparison is in.
+`BerkayYagizEren/hand_gesture_control`. A pull request to Berkay's repo follows now that the pilot comparison is in.
 Erdem's session keeps this file current; teammates post their own updates in [`status/`](status/README.md).
 
-**Last update: 19 Dec 2026, 17:30 (Istanbul)**
+**Last update: 20 Dec 2026, 21:45 (Istanbul)**
 
 ## What you need to do now
 
@@ -38,19 +38,21 @@ gesture detectors.
 | App: model menu on the HUD (`b`, `v`, `c` keys), `--backend`, `--compare`, `--classifier learned`, MediaPipe fallback in mouse mode | Done, tested |
 | App: our ONNX models run in the app; 2D pinch rule for our 2D joints | Done, tested; waits for our trained models |
 | Data: 60,000-image HaGRIDv2 subset (512 px), official person-separated split, built on Colab | Done |
-| Image benchmark on 6,000 HaGRID test images | MediaPipe and HaGRID authors' models done |
+| Image benchmark on 6,000 HaGRID test images | MediaPipe and HaGRID authors' models done; our pilots scored with Ultralytics mAP on the same test part |
 | Joint-to-gesture classifier | Trained, results below |
-| Webcam clip: Erdem, normal light, 48 prompts, 14,339 frames | Recorded and benchmarked with MediaPipe |
-| Pilot training of our 8 models on Colab (T4, one after another) | Running: run 1 of 8 (joints-yolo26n) at epoch 13/16; all 8 expected by about 05:00 on 20 Dec |
+| Webcam clip: Erdem, normal light, 48 prompts, 14,339 frames | Recorded; benchmarked with MediaPipe and our models |
+| Pilot training of our 8 models on Colab (T4, one after another) | Done: all 8 finished, the last at 04:24 on 20 Dec |
+| Benchmarks of the pilots: HaGRID test, MacBook (M5) speed, webcam clip with rules and learned classifier | Done, results below (hand box pilot: HaGRID test only) |
 | Hand-labelled joints, 200 frames in 5 parts | Pack ready, waiting for labellers |
-| Our models on the images, the clip and the labelled joints | After each pilot finishes |
-| Best model chosen (Gantt 4D, 20 Dec) | 20 Dec, from the pilot comparison |
-| Full training of the chosen model | After the team agrees on the choice |
+| Our models on the labelled joints | After the labels come back |
+| Best model chosen (Gantt 4D, 20 Dec) | Done: joints-yolo26n (Erdem, 20 Dec) |
+| Full training of joints-yolo26n on the whole HaGRIDv2 train split | Started 20 Dec; budget up to 90 Colab units; Colab is driven from an always-on server |
 | Pull request to Berkay's repo | 20 Dec |
 
 ## Results so far
 
-Every number comes from a file in [`benchmarks/results/`](benchmarks/results). Report page with charts:
+Every number comes from a file in [`benchmarks/results/`](benchmarks/results) or
+[`training/results/pilots/`](training/results/pilots). Report page with charts:
 [`docs/report/index.html`](docs/report/index.html) (open it in a browser).
 
 **Hand detection, HaGRID test part** (6,000 images, 8,309 hands, 2,059 people not seen in training; IoU 0.5):
@@ -74,10 +76,53 @@ not a rival for our 16-epoch pilots.
 
 | Hand found | Pose accuracy | Intended action fired | Unintended mouse actions while resting | Speed |
 |---|---|---|---|---|
-| 100% | 85.1% (FIST 49.6%, THUMBS_UP 47.7%) | 25 of 33 (76%) | 7 (2.3 per minute) | 5.0 ms per frame |
+| 100% | 85.1% (FIST 49.6%, THUMBS_UP 47.7%) | 25 of 33 (76%) | 7 (2.3 per minute) | 7.9 ms per frame (speed run on the MacBook) |
 
-**Our first model during training** (joints-yolo26n, validation, epoch 13 of 16): hand box mAP50-95 0.80, joint
-mAP50-95 0.51. Final numbers come when the run ends.
+## Pilot results
+
+Eight pilots, same settings for each: 48,000 training images, 16 epochs, 512 px, one T4 on Colab. Accuracy is on the
+6,000 HaGRID test images (Ultralytics mAP). Speed is the MacBook (Apple M5, CPU, 640×480 frames, mean of 300 frames).
+The clip is Erdem's webcam take (normal light, 48 prompts, 14,339 frames). MediaPipe is the reference row.
+
+**Joint models** (hand box + 21 joints). Clip columns: rules / learned classifier.
+
+| Model | Box mAP50-95 | Joint mAP50-95 | Training | Mac speed | Clip: hand found (pose frames) | Clip: poses right | Clip: actions hit | Clip: unwanted mouse actions at rest | Clip: middle pinch hit |
+|---|---|---|---|---|---|---|---|---|---|
+| MediaPipe (reference) | – | – | – | 7.9 ms, 126 fps | 100.0% (100.0%) | 85.1% / 84.1% | 25 / 26 of 33 | 7 / 7 | 3 of 3 |
+| YOLO26n-pose | 0.815 | 0.517 | 1.9 h | 22.2 ms, 45 fps | 94.0% (91.2%) | 57.3% / 57.8% | 25 / 21 of 33 | 4 / 4 | 0 of 3 |
+| YOLO26s-pose | 0.833 | 0.587 | 2.9 h | 32.6 ms, 31 fps | 99.0% (98.5%) | 74.0% / 58.0% | 26 / 21 of 33 | 8 / 8 | 1 of 3 |
+| YOLO11n-pose | 0.834 | 0.447 | 1.1 h | 10.9 ms, 91 fps | 100.0% (100.0%) | 55.0% / 34.9% | 24 / 22 of 33 | 18 / 17 | 2 of 3 |
+
+**Gesture and hand detectors** (box + gesture class, no joints; the app uses them in media mode only, so the clip has 18
+action prompts for them). For MediaPipe the clip columns count the same 18 media prompts.
+
+| Model | Box mAP50 | Box mAP50-95 | Training | Mac speed | Clip: hand found | Clip: poses right | Clip: actions hit | Clip: unwanted media actions at rest |
+|---|---|---|---|---|---|---|---|---|
+| MediaPipe (reference) | – | – | – | 7.9 ms, 126 fps | 100.0% | 85.1% | 11 of 18 | 0 |
+| HaGRID authors' gesture detector, YOLOv10n (reference) | – | – | – | 22.6 ms, 44 fps | 100.0% | 74.8% | 12 of 18 | 6 |
+| YOLO26n | 0.995 | 0.849 | 1.2 h | 12.9 ms, 78 fps | 95.6% | 71.9% | 11 of 18 | 0 |
+| YOLO26s | 0.998 | 0.864 | 2.0 h | 23.8 ms, 42 fps | 93.2% | 72.5% | 13 of 18 | 0 |
+| YOLO11n | 0.995 | 0.849 | 0.9 h | 47.0 ms, 21 fps | 99.4% | 83.1% | 12 of 18 | 1 |
+| YOLOv10n | 0.997 | 0.849 | 1.3 h | 18.0 ms, 55 fps | 96.8% | 82.3% | 12 of 18 | 0 |
+| YOLOv10n hand box (no gesture class) | 0.990 | 0.844 | 1.2 h | – | – | – | – | – |
+
+"–": not measured. MediaPipe and the authors' model were not trained by us and have no score on this mAP. The hand box
+pilot has no speed or clip run. The clip runs also log their own timings, but they vary too much between runs of the
+same model (joints-yolo26n: 5.5 fps with rules, 30.7 fps with the learned classifier), so speed comes from the separate
+speed run. Unwanted media actions at rest for the joint models: 0 for MediaPipe and YOLO26n, 2 for YOLO26s, 1 for
+YOLO11n (rules).
+
+What we found:
+
+- YOLO26n-pose is the model for the full run. It runs in real time on the MacBook (45 fps) and has the fewest unwanted
+  mouse actions at rest (4, MediaPipe 7). YOLO26s-pose has the best joints (0.587) but is slower (31 fps) and took 1.5
+  times as long to train. YOLO11n-pose is faster, but its joints are weaker (0.447) and it fired 18 unwanted mouse
+  actions at rest.
+- Our joint models still trail MediaPipe on the clip. YOLO26n found the hand on 91.2% of pose frames (MediaPipe 100%)
+  and got the poses right 57.3% of the time (MediaPipe 85.1%).
+- No joint model handles the middle pinch yet: YOLO26n hit it 0 of 3 times, MediaPipe 3 of 3.
+- The learned classifier does not help our joints yet (it was trained on MediaPipe's joints).
+- These are pilots: 16 epochs on 48,000 images. The full run trains on the whole train split, starting from the pilot.
 
 HaGRID's joint labels were made by MediaPipe, so on HaGRID our joints can only be scored as "agreement with MediaPipe".
 The hand-labelled frames are what can show real joint accuracy.
@@ -127,8 +172,8 @@ python3.12 -m venv .venv
 .venv/bin/python -m src.main --camera builtin        # the app on the MacBook camera
 ```
 
-Our trained model files (`models/weights/*.onnx`) are not in git. They will be in the shared Drive folder
-**hand-gesture / export** once the pilots finish; copy them into `models/weights/`.
+Our trained model files (`models/weights/*.onnx`) are not in git. They are in the Drive folder
+**hand-gesture / export** (shared by Erdem); copy them into `models/weights/`.
 
 Agents (Claude Code, Codex, Cursor): [`AGENTS.md`](AGENTS.md) has the rules and commands, and
 [`docs/team/agent-prompt.md`](docs/team/agent-prompt.md) is a prompt to paste into a teammate's agent.
@@ -148,11 +193,11 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 
 ## What comes next
 
-1. 20 Dec, through the night: the 8 pilots finish one by one; each is scored on the HaGRID test images, the webcam clip
-   and the labelled joints as soon as it ends.
-2. 20 Dec, morning: comparison table and a recommended model (accuracy, joints, false actions, frames per second on a
-   MacBook); the team agrees on the model (Gantt 4D).
-3. Full training of the chosen model (larger subset, more epochs; budget agreed first).
+1. Full training of joints-yolo26n on the whole HaGRIDv2 train split, running on Colab, driven from the always-on
+   server; up to 90 units.
+2. When it ends: score it on the HaGRID test images, the MacBook speed run and the webcam clip, as for the pilots, and
+   put the model in the Drive folder **hand-gesture / export**.
+3. Labelled joints back from the team; compare MediaPipe and our models on them.
 4. Pull request to Berkay's repo; Berkay reviews and merges.
 5. Report and presentation: each work package owner writes their part from the result files.
 
@@ -166,15 +211,24 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 - Model weights, the dataset, webcam clips and labelling frames are never committed.
 - One webcam take (normal light) is enough for now; dim and far takes are optional.
 - Labelling parts are assigned one per team member (table above); swap freely, but update the table.
+- YOLO26n-pose (joints-yolo26n) is the model we train fully, because of speed: real time on the MacBook, where
+  YOLO26s-pose is slower (Erdem, 20 Dec).
+- The full run uses the whole HaGRIDv2 train split and starts from the pilot's weights (warm start).
+- Budget for the full run: up to 90 Colab units.
 
 ## Open points for the team
 
 1. Ultralytics (used for training) is AGPL-3.0; the README says MIT and the repo has no licence file.
 2. Where trained weights live long term (Drive for now).
-3. Size and budget of the full training.
 
 ## Log
 
+- 20 Dec, 21:45: pilot results added here and on the report page; full training of joints-yolo26n started (whole train
+  split, warm start from the pilot, up to 90 units; decided by Erdem).
+- 20 Dec, 20:23: speed of MediaPipe and the 8 ONNX models measured on the MacBook (M5).
+- 20 Dec: webcam clip benchmarked with the 7 joint and gesture pilots and the authors' gesture detector (rules), and
+  with MediaPipe and the 3 joint models using the learned classifier.
+- 20 Dec, 04:24: the last of the 8 pilots finished; all ran 16 epochs.
 - 19 Dec, 17:30: first webcam clip recorded and benchmarked; MediaPipe image baseline and learned classifier done;
   labelling pack ready; first pilot at epoch 13/16.
 - 19 Dec, 16:00: app model menu, ONNX backends, benchmarks and training code on the branch; pilots started on Colab.
