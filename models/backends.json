@@ -1,5 +1,9 @@
 {
   "backends": [
+    {"name": "joints-yolo26n-full", "label": "YOLO26n joints, full (ours)", "kind": "joints",
+     "file": "weights/joints-yolo26n-full.onnx", "options": {"conf": 0.25, "max_hands": 1, "keypoint_policy": "keep"}},
+    {"name": "joints-yolo26s-full", "label": "YOLO26s joints, full (ours)", "kind": "joints",
+     "file": "weights/joints-yolo26s-full.onnx", "options": {"conf": 0.25, "max_hands": 1, "keypoint_policy": "keep"}},
     {"name": "joints-yolo26n", "label": "YOLO26n joints (ours)", "kind": "joints",
      "file": "weights/joints-yolo26n.onnx", "options": {"conf": 0.25, "max_hands": 1, "keypoint_policy": "keep"}},
     {"name": "joints-yolo26s", "label": "YOLO26s joints (ours)", "kind": "joints",

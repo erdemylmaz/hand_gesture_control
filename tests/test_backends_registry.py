@@ -19,6 +19,8 @@ from src.vision.backends.registry import (
 from src.vision.detector import DetectionResult
 
 COMMITTED = [
+    "joints-yolo26n-full",
+    "joints-yolo26s-full",
     "joints-yolo26n",
     "joints-yolo26s",
     "joints-yolo11n",

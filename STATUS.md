@@ -4,7 +4,7 @@ Branch [`feat/model-benchmark`](https://github.com/erdemylmaz/hand_gesture_contr
 `BerkayYagizEren/hand_gesture_control`. A pull request to Berkay's repo follows now that the pilot comparison is in.
 Erdem's session keeps this file current; teammates post their own updates in [`status/`](status/README.md).
 
-**Last update: 20 Dec 2026, 23:50 (Istanbul)**
+**Last update: 21 Dec 2026, 23:15 (Istanbul)**
 
 ## What you need to do now
 
@@ -46,7 +46,7 @@ gesture detectors.
 | Hand-labelled joints, 200 frames in 5 parts | Pack ready, waiting for labellers |
 | Our models on the labelled joints | After the labels come back |
 | Best model chosen (Gantt 4D, 20 Dec) | Done: joints-yolo26n (Erdem, 20 Dec) |
-| Full training of YOLO26n and YOLO26s on the whole HaGRIDv2 train split (821,458 images, 12 epochs each) | YOLO26n running since 20 Dec 23:37 on a Colab L4 (about 15 h); YOLO26s after it (about 22 h); budget 150 units in total |
+| Full training of YOLO26n and YOLO26s on the whole HaGRIDv2 train split (821,458 images, 12 epochs each) | YOLO26n done 21 Dec (14.8 h, results below); YOLO26s started 21 Dec evening, about 25 h; budget 150 units in total |
 | Pull request to Berkay's repo | 20 Dec |
 
 ## Results so far
@@ -77,6 +77,25 @@ not a rival for our 16-epoch pilots.
 | Hand found | Pose accuracy | Intended action fired | Unintended mouse actions while resting | Speed |
 |---|---|---|---|---|
 | 100% | 85.1% (FIST 49.6%, THUMBS_UP 47.7%) | 25 of 33 (76%) | 7 (2.3 per minute) | 7.9 ms per frame (speed run on the MacBook) |
+
+## Full training results
+
+YOLO26n, trained on all 821,458 HaGRIDv2 train images for 12 epochs (warm start from its pilot, 14.8 h on a Colab L4).
+Files: `training/results/pilots/joints-yolo26n-full.json`, `benchmarks/results/*joints-yolo26n-full*`. Model: Drive
+`hand-gesture/export/joints-yolo26n-full.onnx`; in the app's model menu as "YOLO26n joints, full".
+
+| Model | Joint mAP50-95 (HaGRID test) | Box mAP50-95 | Mac speed | Clip: hand found | Clip: poses right | Clip: actions hit | Middle pinch |
+|---|---|---|---|---|---|---|---|
+| MediaPipe (reference) | – | – | 126 fps | 100% | 85.1% | 25 of 33 | 3 of 3 |
+| **YOLO26n, full** | **0.622** | 0.843 | 53 fps | 99.9% | 83.8% | 26 of 33 | 2 of 3 |
+| YOLO26n, pilot | 0.517 | 0.815 | 45 fps | 94.0% | 57.3% | 25 of 33 | 0 of 3 |
+| YOLO26s, pilot | 0.587 | 0.833 | 31 fps | 99.0% | 74.0% | 26 of 33 | 1 of 3 |
+
+Clip numbers use the app's rule classifier. With the learned classifier the full model gets 70.0% of poses right, so
+the rules stay the better choice for our joints. The full model now nearly matches MediaPipe on poses, finds the hand
+as often, and fires as many intended actions; it makes more wrong mouse actions during tasks (30 against 9), which is
+the next thing to look at. Joint scores on HaGRID are agreement with MediaPipe; the hand-labelled frames will give the
+real joint accuracy.
 
 ## Pilot results
 
@@ -223,6 +242,7 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 
 ## Log
 
+- 21 Dec: YOLO26n full run finished (joint mAP50-95 0.622, 83.8% poses right on the clip); YOLO26s full run started.
 - 20 Dec, 23:37: full dataset on Drive (34 shards, 98 GB); YOLO26n full training started on an L4, YOLO26s next.
 - 20 Dec, 21:45: pilot results added here and on the report page; full training of joints-yolo26n started (whole train
   split, warm start from the pilot, up to 90 units; decided by Erdem).
