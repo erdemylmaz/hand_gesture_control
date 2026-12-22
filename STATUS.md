@@ -4,7 +4,7 @@ Branch [`feat/model-benchmark`](https://github.com/erdemylmaz/hand_gesture_contr
 `BerkayYagizEren/hand_gesture_control`. A pull request to Berkay's repo follows now that the pilot comparison is in.
 Erdem's session keeps this file current; teammates post their own updates in [`status/`](status/README.md).
 
-**Last update: 21 Dec 2026, 23:15 (Istanbul)**
+**Last update: 22 Dec 2026, 14:00 (Istanbul)**
 
 ## What you need to do now
 
@@ -46,7 +46,7 @@ gesture detectors.
 | Hand-labelled joints, 200 frames in 5 parts | Pack ready, waiting for labellers |
 | Our models on the labelled joints | After the labels come back |
 | Best model chosen (Gantt 4D, 20 Dec) | Done: joints-yolo26n (Erdem, 20 Dec) |
-| Full training of YOLO26n and YOLO26s on the whole HaGRIDv2 train split (821,458 images, 12 epochs each) | YOLO26n done 21 Dec (14.8 h, results below); YOLO26s started 21 Dec evening, about 25 h; budget 150 units in total |
+| Full training of YOLO26n and YOLO26s on the whole HaGRIDv2 train split (821,458 images) | YOLO26n done 21 Dec (12 epochs, 14.8 h, results below); YOLO26s training since 22 Dec 13:15, 9 epochs, until about 23 Dec 07:00 |
 | Pull request to Berkay's repo | 20 Dec |
 
 ## Results so far
@@ -96,6 +96,12 @@ the rules stay the better choice for our joints. The full model now nearly match
 as often, and fires as many intended actions; it makes more wrong mouse actions during tasks (30 against 9), which is
 the next thing to look at. Joint scores on HaGRID are agreement with MediaPipe; the hand-labelled frames will give the
 real joint accuracy.
+
+YOLO26s gets 9 epochs instead of the planned 12. Its GPU machine sat idle for about 14 hours on the night of 21 Dec
+(the dataset copy hung on a lost connection and nothing noticed) and used about 40 units. The 9 epochs are what the
+remaining units allow above the 44.5-unit floor, with one session loss kept in reserve. Its last three epochs gave
+YOLO26n only +0.009 joint mAP50-95 (0.612 after epoch 9, 0.621 after epoch 12, validation split), so the gap should
+be small, but the two full runs are not trained for the same number of epochs.
 
 ## Pilot results
 
@@ -212,8 +218,8 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 
 ## What comes next
 
-1. Full training on the whole HaGRIDv2 train split (821,458 images), 12 epochs each, one after the other (Colab
-   allows one GPU session): YOLO26n until about 21 Dec 15:00, then YOLO26s until about 22 Dec evening.
+1. Full training on the whole HaGRIDv2 train split (821,458 images), one after the other (Colab allows one GPU
+   session): YOLO26n done (12 epochs); YOLO26s running, 9 epochs, until about 23 Dec 07:00.
 2. When it ends: score it on the HaGRID test images, the MacBook speed run and the webcam clip, as for the pilots, and
    put the model in the Drive folder **hand-gesture / export**.
 3. Labelled joints back from the team; compare MediaPipe and our models on them.
@@ -234,6 +240,7 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
   YOLO26n is the fast option, YOLO26s the more accurate one.
 - The full run uses the whole HaGRIDv2 train split and starts from the pilot's weights (warm start).
 - Budget for both full runs: 150 Colab units, split so both get 12 epochs (about 51 and 84 units).
+- YOLO26s: 9 epochs (58 units) after the idle night cost about 40 units; the 44.5-unit floor stays (22 Dec).
 
 ## Open points for the team
 
@@ -242,7 +249,9 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 
 ## Log
 
-- 21 Dec: YOLO26n full run finished (joint mAP50-95 0.622, 83.8% poses right on the clip); YOLO26s full run started.
+- 22 Dec, 13:15: YOLO26s full training started (9 epochs). Its first GPU machine sat idle overnight because the
+  dataset copy hung; about 40 units lost. The copy now runs in the background on the machine.
+- 21 Dec: YOLO26n full run finished (joint mAP50-95 0.622, 83.8% poses right on the clip).
 - 20 Dec, 23:37: full dataset on Drive (34 shards, 98 GB); YOLO26n full training started on an L4, YOLO26s next.
 - 20 Dec, 21:45: pilot results added here and on the report page; full training of joints-yolo26n started (whole train
   split, warm start from the pilot, up to 90 units; decided by Erdem).
