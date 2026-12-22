@@ -90,9 +90,15 @@ class PoseClassifier:
         start = self.pinch_start_ratio
         if hand.world_estimated:
             start = min(start, self.flat_pinch_start_ratio)
-        is_pinch = index_ratio < start and not _too_curled_to_pinch(hand, states, Finger.INDEX)
-        is_middle_pinch = middle_ratio < start and not _too_curled_to_pinch(
-            hand, states, Finger.MIDDLE
+        is_pinch = (
+            index_ratio < start
+            and not _too_curled_to_pinch(hand, states, Finger.INDEX)
+            and not _tips_uncertain(hand, HandLandmark.INDEX_FINGER_TIP)
+        )
+        is_middle_pinch = (
+            middle_ratio < start
+            and not _too_curled_to_pinch(hand, states, Finger.MIDDLE)
+            and not _tips_uncertain(hand, HandLandmark.MIDDLE_FINGER_TIP)
         )
         if is_pinch and is_middle_pinch:
             return Pose.PINCH if index_ratio <= middle_ratio else Pose.MIDDLE_PINCH
@@ -116,6 +122,13 @@ class PoseClassifier:
         if pointing_fingers == {Finger.INDEX, Finger.MIDDLE, Finger.RING}:
             return Pose.THREE_FINGER
         return Pose.UNKNOWN
+
+
+def _tips_uncertain(hand: Hand, finger_tip: HandLandmark) -> bool:
+    """The backend could not place the thumb tip or this fingertip (hidden): no pinch is called."""
+    return bool(hand.uncertain_landmarks) and (
+        HandLandmark.THUMB_TIP in hand.uncertain_landmarks or finger_tip in hand.uncertain_landmarks
+    )
 
 
 def _too_curled_to_pinch(hand: Hand, states: dict[Finger, FingerState], finger: Finger) -> bool:

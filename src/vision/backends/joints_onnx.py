@@ -89,6 +89,7 @@ class JointsOnnxBackend:
         max_hands: int = 1,
         keypoint_policy: str = KeypointPolicy.KEEP.value,
         min_keypoint_confidence: float = 0.5,
+        min_tip_confidence: float | None = None,
         imgsz: int | None = None,
         provider: str = CPU,
         threads: int = 0,
@@ -101,6 +102,8 @@ class JointsOnnxBackend:
         self.max_hands = max_hands
         self.keypoint_policy = KeypointPolicy(keypoint_policy)
         self.min_keypoint_confidence = min_keypoint_confidence
+        # Joints below this confidence are passed on as `Hand.uncertain_landmarks`; None: none.
+        self.min_tip_confidence = min_tip_confidence
         self._clock = clock
         self._timestamps = MonotonicTimestamp()
         pinned = None if input_hw is None else tuple(input_hw)
@@ -138,7 +141,8 @@ class JointsOnnxBackend:
             world = flat_world_landmarks(keypoints, aspect_ratio, box)
             image = tuple(Landmark(float(x), float(y), 0.0) for x, y in keypoints[:, :2])
             handedness = palm_facing_handedness(world)
-            hands.append(Hand(image, world, handedness, 0.0, world_estimated=True))
+            hands.append(Hand(image, world, handedness, 0.0, world_estimated=True,
+                              uncertain_landmarks=self._uncertain(keypoints)))
             boxes.append(box)
         return DetectionResult(timestamp_ms, width, height, tuple(hands), tuple(boxes))
 
@@ -152,6 +156,11 @@ class JointsOnnxBackend:
 
     def __exit__(self, *exc_info: object) -> None:
         self.close()
+
+    def _uncertain(self, keypoints: np.ndarray) -> frozenset[int]:
+        if self.min_tip_confidence is None or keypoints.shape[1] < 3:
+            return frozenset()
+        return frozenset(int(i) for i in np.flatnonzero(keypoints[:, 2] < self.min_tip_confidence))
 
     def _confident(self, keypoints: np.ndarray) -> bool:
         if self.keypoint_policy is KeypointPolicy.KEEP or keypoints.shape[1] < 3:

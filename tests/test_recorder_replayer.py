@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import logging
 
@@ -329,3 +330,11 @@ def test_a_hand_that_is_not_an_object_is_malformed(path):
     write_lines(path, json.dumps(record))
     with pytest.raises(ReplayFormatError, match=r":2: .*malformed"):
         list(LandmarkReplayer(path))
+
+
+def test_uncertain_landmarks_round_trip(path):
+    hand = dataclasses.replace(make_hand(0.4), world_estimated=True, uncertain_landmarks=frozenset({4, 8}))
+    record(path, [DetectionResult(5, 640, 480, (hand, make_hand(0.5)))])
+    (replayed,) = list(LandmarkReplayer(path))
+    assert replayed.hands[0].uncertain_landmarks == {4, 8}
+    assert replayed.hands[1].uncertain_landmarks == frozenset()

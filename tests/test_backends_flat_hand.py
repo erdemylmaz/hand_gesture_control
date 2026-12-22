@@ -24,7 +24,7 @@ from src.vision.classifier import (
     Pose,
     PoseClassifier,
 )
-from src.vision.detector import Hand, Landmark
+from src.vision.detector import Hand, HandLandmark, Landmark
 from src.vision.geometry import (
     Finger,
     FingerState,
@@ -154,3 +154,13 @@ def test_back_of_the_hand_is_read_as_the_palm_of_the_other_hand():
     hand = flat(back)
     assert hand.handedness == "Right"
     assert palm_facing(hand.world_landmarks, hand.handedness) is PalmFacing.TOWARD_CAMERA
+
+
+@pytest.mark.parametrize("name, tip", [("PINCH", HandLandmark.INDEX_FINGER_TIP), ("MIDDLE_PINCH", HandLandmark.MIDDLE_FINGER_TIP)])
+def test_no_pinch_is_called_on_an_uncertain_fingertip(name, tip):
+    hand = flat(POSES[name])
+    assert rules.classify(hand).pose is Pose[name]
+    for unsure in (HandLandmark.THUMB_TIP, tip):
+        assert rules.classify(dataclasses.replace(hand, uncertain_landmarks=frozenset({unsure}))).pose not in CLICKS
+    # Other uncertain joints do not matter.
+    assert rules.classify(dataclasses.replace(hand, uncertain_landmarks=frozenset({HandLandmark.PINKY_TIP}))).pose is Pose[name]

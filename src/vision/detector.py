@@ -64,6 +64,9 @@ class Hand:
     # True when `world_landmarks` were built from the image landmarks (flat, z = 0) by a
     # backend that predicts 2D joints only. Ratios and in-plane angles still hold.
     world_estimated: bool = False
+    # Landmarks (by `HandLandmark` index) the backend is unsure of: below its keypoint
+    # confidence limit, usually hidden. A pinch is not called on an uncertain fingertip.
+    uncertain_landmarks: frozenset[int] = frozenset()
 
     def __post_init__(self) -> None:
         if len(self.landmarks) != NUM_LANDMARKS or len(self.world_landmarks) != NUM_LANDMARKS:

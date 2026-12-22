@@ -280,3 +280,13 @@ def test_gesture_backend_close():
     assert model.closed
     with pytest.raises(RuntimeError):
         backend.detect(FRAME, 0)
+
+
+def test_joints_below_the_tip_confidence_are_passed_on_as_uncertain():
+    keypoints = hand_keypoints()
+    keypoints[HandLandmark.THUMB_TIP, 2] = 0.8
+    keypoints[HandLandmark.INDEX_FINGER_TIP, 2] = 0.995
+    output = end_to_end([row(keypoints, 0.9)])
+    assert joints(output)[0].detect(FRAME, 0).hands[0].uncertain_landmarks == frozenset()
+    backend, _ = joints(output, min_tip_confidence=0.99)
+    assert backend.detect(FRAME, 0).hands[0].uncertain_landmarks == {HandLandmark.THUMB_TIP}

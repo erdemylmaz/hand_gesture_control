@@ -103,6 +103,8 @@ def _parse_hand(hand: dict[str, Any]) -> Hand:
         handedness=hand["handedness"],
         handedness_score=hand["score"],
         world_estimated=world_estimated,
+        # Optional, as files from before it existed have none.
+        uncertain_landmarks=frozenset(int(i) for i in hand.get("uncertain_landmarks", ())),
     )
 
 

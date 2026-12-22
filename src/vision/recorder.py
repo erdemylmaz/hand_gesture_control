@@ -90,6 +90,8 @@ def _hand_record(hand: Hand) -> dict[str, Any]:
     }
     if hand.world_estimated:
         record["world_estimated"] = True
+    if hand.uncertain_landmarks:
+        record["uncertain_landmarks"] = sorted(hand.uncertain_landmarks)
     return record
 
 
