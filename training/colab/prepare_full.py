@@ -1,7 +1,9 @@
 # Colab cell for a GPU VM of the full training: install the pinned stack, then restore full-v1 from Drive.
 #
-#   colab exec -s SESSION -f training/colab/prepare_full.py --timeout 0                       # full restore
-#   colab exec -s SESSION -f training/colab/prepare_full.py --timeout 0 --env HG_TRAIN_SHARDS=1  # probe only
+#   training/colab/prepare_bg.sh SESSION                     # full restore, in the background on the VM (use this)
+#   HG_TRAIN_SHARDS=1 training/colab/prepare_bg.sh SESSION   # probe only
+# A blocking `colab exec ... -f training/colab/prepare_full.py --timeout 0` works too, but can hang for good when
+# the client loses its connection.
 #
 # Needs the code at /content/code (training/colab/sync_code.sh) and Drive mounted (it waits for the
 # mount). The restore streams each shard listed in Drive hand-gesture/full-v1/marker.json through

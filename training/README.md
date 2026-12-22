@@ -89,8 +89,12 @@ refuses to start when one differs, also for a one-shard probe restore.
 - GPU VM disk too small for the originals (the restore says so before extracting anything): build a smaller
   copy into its own Drive folder, keeping the first one intact, and restore from it:
   `HG_EXTRA="--subset-manifest /content/hg/subset-v1.json.gz --drive-dir /content/drive/MyDrive/hand-gesture/full-v1-s512 --max-side 512"`
-  for the build, then `--env HG_DRIVE_DIR=/content/drive/MyDrive/hand-gesture/full-v1-s512` on every
-  `prepare_full.py` call.
+  for the build, then `HG_DRIVE_DIR=/content/drive/MyDrive/hand-gesture/full-v1-s512` in the environment of every
+  `prepare_bg.sh` call.
+- Restore with `training/colab/prepare_bg.sh SESSION`, not a blocking `colab exec ... prepare_full.py --timeout 0`:
+  it starts the restore as a background process on the VM and polls it with short execs. A blocking exec can hang
+  for good when the client loses its connection; on 21 Dec one waited 14 h on an idle L4 (about 40 units).
+  Wrap the other one-off execs (check, probe, fetch) in the shell's `timeout` for the same reason.
 
 ### 2. Probe both models on the GPU type (one session, small restore, ~25 min)
 
@@ -98,7 +102,7 @@ refuses to start when one differs, also for a one-shard probe restore.
 P=hgp                                     # one GPU session of the type to train on (T4, L4, A100, ...)
 colab drivemount -s $P && training/colab/sync_code.sh $P
 colab exec -s $P -f training/colab/vm_check.py --timeout 120                              # disk, RAM, CPUs
-colab exec -s $P -f training/colab/prepare_full.py --timeout 0 --env HG_TRAIN_SHARDS=1   # pip + val/test + 1 train shard
+HG_TRAIN_SHARDS=1 training/colab/prepare_bg.sh $P                                       # pip + val/test + 1 train shard
 colab usage                               # this GPU's units/hour (U): see the note below
 mkdir -p training/results/full
 for R in joints-yolo26n-full joints-yolo26s-full; do
@@ -150,7 +154,7 @@ Two new sessions, `hgfull-n` for yolo26n and `hgfull-s` for yolo26s. Restore bot
 ```sh
 for G in hgfull-n hgfull-s; do
   colab drivemount -s $G && training/colab/sync_code.sh $G
-  colab exec -s $G -f training/colab/prepare_full.py --timeout 0   # full restore; ends with "PREPARED in Ns"
+  training/colab/prepare_bg.sh $G          # full restore; ends with "PREPARED in Ns"
 done
 M=25                                     # restore minutes: the larger PREPARED time, rounded up
 python3 -m training.full_train split --total-units 135 --budget restore_minutes=$M \
@@ -163,7 +167,7 @@ before launching either:
 ```sh
 G=hgfull-n R=joints-yolo26n-full B=64 U=1.76 T=54.4     # and: G=hgfull-s R=joints-yolo26s-full B=... U=... T=...
 X="--run $R --units-per-hour $U --batch $B --budget restore_minutes=$M --budget train_units=$T"
-colab exec -s $G -f training/colab/module_cell.py --timeout 0 --env HG_CMD="training.full_train check $X"
+timeout 1200 colab exec -s $G -f training/colab/module_cell.py --timeout 0 --env HG_CMD="training.full_train check $X"
 ```
 
 Both `check` outputs must show the same `new_plan.epochs`. Then launch each (same `G`, `R`, `X`):
@@ -211,9 +215,9 @@ count unless the budget forces otherwise.
 ```sh
 G=hgfull-n2 R=joints-yolo26n-full      # a new GPU session for the run that lost its session
 colab drivemount -s $G && training/colab/sync_code.sh $G
-colab exec -s $G -f training/colab/prepare_full.py --timeout 0      # full restore + saved label caches
+training/colab/prepare_bg.sh $G                                       # full restore + saved label caches
 X="--run $R --units-per-hour $U --batch $B"
-colab exec -s $G -f training/colab/module_cell.py --timeout 0 --env HG_CMD="training.full_train check $X"
+timeout 1200 colab exec -s $G -f training/colab/module_cell.py --timeout 0 --env HG_CMD="training.full_train check $X"
 HG_RUNNER=training.full_train HG_EXTRA="$X" training/colab/launch.sh $G 44.5 2 $U
 ```
 
