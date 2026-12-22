@@ -149,12 +149,13 @@ nav a{color:var(--ink)}
 <tbody>
 <tr><td>Hand found</td><td class="n">100%</td><td class="n">99.9%</td><td class="n">94.0%</td></tr>
 <tr><td>Poses right (rules)</td><td class="n">85.1%</td><td class="n">83.8%</td><td class="n">57.3%</td></tr>
-<tr><td>Intended actions hit, of 33</td><td class="n">25</td><td class="n">26</td><td class="n">25</td></tr>
-<tr><td>Middle pinch (right click)</td><td class="n">3 of 3</td><td class="n">2 of 3</td><td class="n">0 of 3</td></tr>
-<tr><td>Wrong mouse actions during tasks</td><td class="n">9</td><td class="n">30</td><td class="n">21</td></tr>
+<tr><td>Intended actions hit, of 33</td><td class="n">25</td><td class="n">25</td><td class="n">25</td></tr>
+<tr><td>Middle pinch (right click)</td><td class="n">3 of 3</td><td class="n">1 of 3</td><td class="n">0 of 3</td></tr>
+<tr><td>Wrong mouse actions during tasks</td><td class="n">9</td><td class="n">4 (30 before the fix)</td><td class="n">21</td></tr>
+<tr><td>Unwanted clicks at rest</td><td class="n">7</td><td class="n">0 (8 before the fix)</td><td class="n">4</td></tr>
 <tr><td>Frames per second on the MacBook</td><td class="n">126</td><td class="n">53</td><td class="n">45</td></tr>
 </tbody></table></div>
-<p class="note">The rules beat the learned classifier with these joints (83.8% against 70.0% poses right), so the rules stay. The wrong mouse actions during tasks are what is left to fix. HaGRID joint scores are agreement with MediaPipe; the hand-labelled frames will give the real joint accuracy.</p>
+<p class="note">The rules beat the learned classifier with these joints (83.8% against 70.0% poses right), so the rules stay. Fix for wrong clicks: the full model's false pinches came from frames where it was unsure of the thumb or index tip (keypoint confidence below 0.99; real pinches 0.997 or more), so a pinch now needs both tips at 0.99. The limit was chosen on the clip's first repeat only; on the other two it kept 189 of 193 real pinch frames and 2 of 137 false ones. HaGRID joint scores are agreement with MediaPipe; the hand-labelled frames will give the real joint accuracy.</p>
 </div>
 </div>
 <h3>How the full runs were set up, and what changed on the way</h3>
@@ -206,7 +207,7 @@ nav a{color:var(--ink)}
 <tbody>
 <tr><td>Full training of YOLO26s-pose on the whole train split, 9 epochs (in progress)</td><td>Colab, driven from the server</td><td>Until about 23 Dec, 07:00</td></tr>
 <tr><td>Score the YOLO26s full model on the HaGRID test images, the MacBook and the webcam clip, as for YOLO26n</td><td>Claude</td><td>When the run ends</td></tr>
-<tr><td>Find out why the full model fires more wrong mouse actions during tasks than MediaPipe (30 against 9)</td><td>Claude</td><td>After the YOLO26s results</td></tr>
+<tr><td>Check the fingertip limit (0.99) on the YOLO26s full model and on a second webcam take</td><td>Claude, Erdem records</td><td>After the YOLO26s results</td></tr>
 <tr><td>Click joints on about 200 frames for an accuracy check that does not come from MediaPipe</td><td>Team</td><td>Labelling pack ready</td></tr>
 <tr><td>Calibrate the 2D pinch rule on the clips; pull request to the main repo</td><td>Claude, Berkay reviews</td><td>After the full run</td></tr>
 </tbody></table></div>
@@ -245,7 +246,7 @@ const f3=v=>v==null?'–':v.toFixed(3),f1=v=>v==null?'–':v.toFixed(1),p1=v=>v=
 // name, box, joint, ms, fps, found, found on pose frames, poses rules, poses learned, hits rules, hits learned, unwanted mouse rules, learned, middle pinch hits; chosen
 const joints=[
  ["MediaPipe (reference)",null,null,7.938,125.98,1.0,1.0,.850676,.841311,25,26,7,7,3,0],
- ["YOLO26n-pose, full",.84251,.62245,18.90,52.91,.999346,.999482,.837922,.699792,26,25,8,8,2,1],
+ ["YOLO26n-pose, full",.84251,.62245,18.90,52.91,.999346,.999482,.837922,.699792,25,24,0,0,1,1],
  ["YOLO26n-pose",.815,.517,22.18,45.09,.939523,.912481,.573361,.577523,25,21,4,4,0,0],
  ["YOLO26s-pose",.833,.587,32.585,30.69,.989539,.984982,.740375,.580125,26,21,8,8,1,0],
  ["YOLO11n-pose",.834,.447,10.95,91.32,1.0,1.0,.550311,.349116,24,22,18,17,2,0]];

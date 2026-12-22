@@ -4,7 +4,7 @@ Branch [`feat/model-benchmark`](https://github.com/erdemylmaz/hand_gesture_contr
 `BerkayYagizEren/hand_gesture_control`. A pull request to Berkay's repo follows now that the pilot comparison is in.
 Erdem's session keeps this file current; teammates post their own updates in [`status/`](status/README.md).
 
-**Last update: 22 Dec 2026, 14:00 (Istanbul)**
+**Last update: 22 Dec 2026, 15:00 (Istanbul)**
 
 ## What you need to do now
 
@@ -87,14 +87,22 @@ Files: `training/results/pilots/joints-yolo26n-full.json`, `benchmarks/results/*
 | Model | Joint mAP50-95 (HaGRID test) | Box mAP50-95 | Mac speed | Clip: hand found | Clip: poses right | Clip: actions hit | Middle pinch |
 |---|---|---|---|---|---|---|---|
 | MediaPipe (reference) | – | – | 126 fps | 100% | 85.1% | 25 of 33 | 3 of 3 |
-| **YOLO26n, full** | **0.622** | 0.843 | 53 fps | 99.9% | 83.8% | 26 of 33 | 2 of 3 |
+| **YOLO26n, full** | **0.622** | 0.843 | 53 fps | 99.9% | 83.8% | 25 of 33 | 1 of 3 |
 | YOLO26n, pilot | 0.517 | 0.815 | 45 fps | 94.0% | 57.3% | 25 of 33 | 0 of 3 |
 | YOLO26s, pilot | 0.587 | 0.833 | 31 fps | 99.0% | 74.0% | 26 of 33 | 1 of 3 |
 
 Clip numbers use the app's rule classifier. With the learned classifier the full model gets 70.0% of poses right, so
-the rules stay the better choice for our joints. The full model now nearly matches MediaPipe on poses, finds the hand
-as often, and fires as many intended actions; it makes more wrong mouse actions during tasks (30 against 9), which is
-the next thing to look at. Joint scores on HaGRID are agreement with MediaPipe; the hand-labelled frames will give the
+the rules stay the better choice for our joints. The full model now nearly matches MediaPipe on poses and finds the
+hand as often.
+
+Wrong clicks fixed (22 Dec): the full model first fired 30 wrong mouse actions during tasks (MediaPipe 9) and 8
+unwanted clicks at rest (MediaPipe 7), almost all left clicks from brief false pinches. On those frames the model is
+unsure where the thumb or index tip is (keypoint confidence mostly below 0.99; on real pinches it is 0.997 or more),
+while the pinch distance does not separate them. A pinch is now called only when both fingertips are at 0.99 or
+above (`min_tip_confidence` in `models/backends.json`, on for this model only). The limit was chosen on the clip's
+first repeat only; on repeats 2 and 3 it kept 189 of 193 real pinch frames and 2 of 137 false ones. Result on the
+clip: 4 wrong mouse actions during tasks, 0 unwanted clicks at rest, every pinch still hit, poses right unchanged.
+Middle pinch is 1 of 3: the second "hit" before the fix fired 3.3 s before GO, during the countdown. Joint scores on HaGRID are agreement with MediaPipe; the hand-labelled frames will give the
 real joint accuracy.
 
 YOLO26s gets 9 epochs instead of the planned 12. Its GPU machine sat idle for about 14 hours on the night of 21 Dec
@@ -249,6 +257,8 @@ Do not download the dataset onto a laptop: it is 128 GB, and everything we need 
 
 ## Log
 
+- 22 Dec, 15:00: wrong clicks of the full YOLO26n model fixed: a pinch needs confident fingertips (30 wrong mouse
+  actions during tasks to 4, 8 unwanted clicks at rest to 0).
 - 22 Dec, 13:15: YOLO26s full training started (9 epochs). Its first GPU machine sat idle overnight because the
   dataset copy hung; about 40 units lost. The copy now runs in the background on the machine.
 - 21 Dec: YOLO26n full run finished (joint mAP50-95 0.622, 83.8% poses right on the clip).
