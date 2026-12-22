@@ -948,7 +948,11 @@ def build_app(args: argparse.Namespace) -> GestureControlApp:
         if args.camera is not None:
             from src.camera.devices import resolve_camera
 
-            camera_id, camera_name = resolve_camera(args.camera)
+            try:
+                camera_id, camera_name = resolve_camera(args.camera)
+            except ValueError as error:  # no camera matches the name: a message, not a traceback
+                backends.close()
+                raise CameraError(str(error)) from error
             logger.info("camera: %s", camera_name)
         source = LiveSource(CameraStream(camera_id, width=CAMERA_WIDTH, height=CAMERA_HEIGHT), backends)
         mouse = QuartzMouseController()

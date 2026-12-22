@@ -4,7 +4,8 @@
 #
 # Usage: training/colab/prepare_bg.sh SESSION [MAX_MINUTES]      (default 90)
 #   HG_TRAIN_SHARDS / HG_DRIVE_DIR in the environment are passed on (probe restore, another build folder).
-# Exit 0 when the VM prints "PREPARED in Ns", 1 when the restore failed (log tail printed), 2 on timeout.
+# Exit 0 when the VM prints "PREPARED in Ns"; 1 when the restore failed or could not start (log tail printed,
+# and the session is stopped: it would only bill); 2 on timeout (the session is left running, still billing).
 # Run training/colab/sync_code.sh SESSION first, and mount Drive (colab drivemount -s SESSION).
 set -uo pipefail
 [ -d "$HOME/bin" ] && PATH="$HOME/bin:$PATH"  # the server keeps colab there
@@ -23,7 +24,11 @@ for _ in 1 2 3 4 5; do
   if grep -q "PREP_STATE=running" <<<"$out"; then started=1; break; fi
   sleep 20
 done
-[ -n "$started" ] || { echo "could not start the restore on $SESSION:"; tail -5 <<<"$out"; exit 1; }
+stop_session() {  # a failed restore leaves a GPU session that is useless and still billing
+  echo "stopping $SESSION so it does not bill while idle"
+  timeout 120 colab stop -s "$SESSION" </dev/null 2>&1 | tail -1
+}
+[ -n "$started" ] || { echo "could not start the restore on $SESSION:"; tail -5 <<<"$out"; stop_session; exit 1; }
 echo "$(date -u +%H:%M) restore running on $SESSION"
 
 end=$(( $(date +%s) + MAX_MINUTES * 60 ))
@@ -34,9 +39,9 @@ while [ "$(date +%s)" -lt "$end" ]; do
   disk="$(grep -m1 '^overlay\|^/dev' <<<"$out" | awk '{print $3 " used"}')"
   case "$state" in
     prepared) echo "$(date -u +%H:%M) $(grep -m1 'PREPARED in' <<<"$out")"; exit 0 ;;
-    failed) echo "$(date -u +%H:%M) restore failed:"; grep -v '^\[colab\]' <<<"$out" | tail -20; exit 1 ;;
+    failed) echo "$(date -u +%H:%M) restore failed:"; grep -v '^\[colab\]' <<<"$out" | tail -20; stop_session; exit 1 ;;
     running) echo "$(date -u +%H:%M) running, $disk" ;;
     *) echo "$(date -u +%H:%M) poll failed (connection), retrying" ;;
   esac
 done
-echo "restore not finished after $MAX_MINUTES min"; exit 2
+echo "restore not finished after $MAX_MINUTES min; SESSION $SESSION IS STILL BILLING: check it, or colab stop -s $SESSION"; exit 2

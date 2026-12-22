@@ -87,7 +87,8 @@ def git_state() -> dict[str, object]:
             return None
 
     commit = git("rev-parse", "HEAD")
-    status = git("status", "--porcelain", "--", "src", "benchmarks")
+    # Result files are written into benchmarks/results/ during a batch; they are not code.
+    status = git("status", "--porcelain", "--", "src", "benchmarks", ":!benchmarks/results")
     return {"commit": commit, "dirty": None if status is None else bool(status)}
 
 

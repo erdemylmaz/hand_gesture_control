@@ -10,6 +10,8 @@ scratch/
 # Model files and benchmark data are fetched or produced locally, never committed.
 models/*.onnx
 models/*.npz
+# The learned pose classifier is small (346 kB), trained here, and needed by the app and tests.
+!models/joint_classifier.npz
 models/dev/
 models/weights/
 benchmarks/data/
