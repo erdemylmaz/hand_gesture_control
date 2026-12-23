@@ -212,6 +212,18 @@ count unless the budget forces otherwise.
 
 ### 4. Resume after a session loss
 
+Unattended, on the server: create the session, start the resume, then sign in to Drive within 20 minutes (the
+session is stopped otherwise, so it does not bill while it waits):
+
+```sh
+colab new -s hgfull-s2 --gpu L4
+setsid nohup training/colab/resume_full.sh hgfull-s2 joints-yolo26s-full 2.73 44.5 64 20 \
+  > training/colab/logs/resume-hgfull-s2.log 2>&1 < /dev/null &
+colab drivemount -s hgfull-s2      # Erdem: the Drive sign-in
+```
+
+The same steps by hand:
+
 ```sh
 G=hgfull-n2 R=joints-yolo26n-full      # a new GPU session for the run that lost its session
 colab drivemount -s $G && training/colab/sync_code.sh $G

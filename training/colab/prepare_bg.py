@@ -2,6 +2,7 @@
 #
 #   colab exec -s SESSION -f training/colab/prepare_bg.py --env HG_PREP=start [--env HG_TRAIN_SHARDS=1]
 #   colab exec -s SESSION -f training/colab/prepare_bg.py --env HG_PREP=poll
+#   colab exec -s SESSION -f training/colab/prepare_bg.py --env HG_PREP=drive    # DRIVE=yes|no
 #
 # Use training/colab/prepare_bg.sh, which does both. A blocking `colab exec ... prepare_full.py --timeout 0`
 # can hang for good when the client loses its connection (on 21 Dec one waited 14 h on an idle L4); the
@@ -13,6 +14,7 @@ import subprocess
 import sys
 
 ROOT = os.environ.get("HG_PREP_ROOT", "/content")  # tests point this at a temporary folder
+DRIVE = os.environ.get("HG_PREP_DRIVE", f"{ROOT}/drive/MyDrive")
 LOG = f"{ROOT}/prep.log"
 PID = f"{ROOT}/prep.pid"
 
@@ -47,7 +49,9 @@ def tail(path: str, size: int = 600) -> str:
 
 
 action = os.environ.get("HG_PREP", "poll")
-if action == "start":
+if action == "drive":
+    print("DRIVE=yes" if os.path.isdir(DRIVE) else "DRIVE=no")
+elif action == "start":
     if running():
         print("PREP_STATE=running (already started)")
     else:

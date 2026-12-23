@@ -54,3 +54,9 @@ def test_running_and_no_second_start(tmp_path):
         pid = int((tmp_path / "prep.pid").read_text())
         os.kill(pid, 9)
     assert "started pid" in first
+
+
+def test_drive_check(tmp_path):
+    assert run_cell(tmp_path, "drive").strip() == "DRIVE=no"
+    (tmp_path / "drive" / "MyDrive").mkdir(parents=True)
+    assert run_cell(tmp_path, "drive").strip() == "DRIVE=yes"
